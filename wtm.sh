@@ -518,7 +518,9 @@ version_gt() {
 
 # Fetch the published version marker. Empty on any failure.
 remote_wtm_version() {
-    curl -fsSL "$SCRIPT_URL" 2>/dev/null | grep -m1 "^# VERSION=" | cut -d'=' -f2
+    local remote_script
+    remote_script=$(curl -fsSL --connect-timeout 10 --max-time 30 "$SCRIPT_URL" 2>/dev/null) || return 1
+    awk -F= '/^# VERSION=/ { print $2; exit }' <<< "$remote_script"
 }
 
 check_for_updates() {
@@ -550,7 +552,7 @@ check_for_updates() {
 # Never pipe `curl | install /dev/stdin`: without -f, curl returns 0 on HTTP
 # 4xx/5xx and `install` happily writes the error body (or a truncated file) to
 # the target and reports success — silently bricking the global `wtm`. Instead
-# download to a temp file, validate it (shebang + embedded VERSION), install
+# download to a temp file, validate it (shebang, VERSION and Bash syntax), install
 # from the real file, then re-read the target to confirm the version changed.
 # (Same hardening already used by remnanode.sh.)
 download_and_install_wtm() {
@@ -561,7 +563,7 @@ download_and_install_wtm() {
         return 1
     }
 
-    if ! curl -fsSL "$SCRIPT_URL" -o "$tmp_file"; then
+    if ! curl -fsSL --connect-timeout 10 --max-time 90 "$SCRIPT_URL" -o "$tmp_file"; then
         error "Failed to download script from $SCRIPT_URL"
         rm -f "$tmp_file"
         return 1
@@ -570,7 +572,7 @@ download_and_install_wtm() {
     # Validate: must be a shell script (shebang) carrying a VERSION marker
     local new_version
     new_version=$(grep -m1 "^# VERSION=" "$tmp_file" 2>/dev/null | cut -d'=' -f2)
-    if [ -z "$new_version" ] || ! head -n1 "$tmp_file" | grep -q '^#!'; then
+    if [ -z "$new_version" ] || ! head -n1 "$tmp_file" | grep -q '^#!' || ! bash -n "$tmp_file" 2>/dev/null; then
         error "Downloaded file is not a valid wtm script — aborting update"
         rm -f "$tmp_file"
         return 1
