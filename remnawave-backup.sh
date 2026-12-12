@@ -296,7 +296,11 @@ send_telegram() {
 
 if [ "$ARCHIVE_SIZE" -gt "$MAX_SIZE_MB" ]; then
     echo "Archive size ($ARCHIVE_SIZE MB) exceeds $MAX_SIZE_MB MB, splitting into parts..."
-    split -b 49m "$ARCHIVE_NAME" "$WORK_DIR/part_"
+    if ! split -b 49m "$ARCHIVE_NAME" "$WORK_DIR/part_"; then
+        echo "Error: Could not split the backup for Telegram"
+        keep_local_copy
+        exit 1
+    fi
     PARTS=("$WORK_DIR"/part_*)
     PART_COUNT=${#PARTS[@]}
     for i in "${!PARTS[@]}"; do
