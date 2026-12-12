@@ -265,6 +265,8 @@ bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/netbird.s
 
 Отдельный скрипт бэкапа использует `flock` из util-linux и общий замок с бэкапом по расписанию для одной установки.
 
+Отдельный скрипт бэкапа указывает время UTC в подписях Telegram.
+
 ```bash
 remnawave backup                     # полный бэкап (.tar.gz) или --data-only (только БД)
 remnawave schedule                   # cron-расписание, ретеншн, доставка в Telegram

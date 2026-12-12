@@ -189,7 +189,7 @@ cat << 'EOF' >> "$BACKUP_SCRIPT"
 cd "$COMPOSE_PATH" || { echo "Error: Could not change to $COMPOSE_PATH"; exit 1; }
 MAX_SIZE_MB=49
 STAMP="$(date +%Y%m%d_%H%M%S)"
-BACKUP_DATE="$(date '+%Y-%m-%d %H:%M:%S UTC')"
+BACKUP_DATE="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 # Archives that could not be delivered stay here instead of being deleted
 LOCAL_KEEP_DIR="$COMPOSE_PATH/backups"
 

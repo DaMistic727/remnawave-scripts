@@ -264,6 +264,8 @@ Full documentation: **[README-netbird.md](./README-netbird.md)**
 
 The standalone backup uses `flock` from util-linux to share an installation lock with the scheduled backup.
 
+The standalone backup shows UTC timestamps in Telegram captions.
+
 ```bash
 remnawave backup                     # full backup (.tar.gz) or --data-only (DB only)
 remnawave schedule                   # cron schedule, retention, Telegram delivery
