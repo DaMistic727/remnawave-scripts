@@ -412,16 +412,16 @@ else fail "rc=$RC" "$OUT"; fi
 printf 'not a gzip dump\n' > "$BOTS/telegram-bots/remnawave-telegram-shop/bot-database.sql.gz"
 OUT=$(printf 'y\n' | restore_telegram_bots "$BOTS" remnawave 2>&1)
 RC=$?
-it "bot restore reports an unreadable gzip dump and leaves the bot stopped"
-if [ "$RC" -eq 1 ] && ! grep -Eq '\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+it "bot restore rejects an unreadable gzip dump before changing volumes or running SQL"
+if [ "$RC" -eq 1 ] && ! grep -Eq '\] (start|stop|run|exec .*psql)' "$DOCKER_LOG"; then pass
 else fail "rc=$RC" "$OUT"; fi
 
 : > "$DOCKER_LOG"
 bot_section=$(awk '/^# Восстановление Telegram ботов \(если есть\)/{inside=1} /^RESTORE_SCRIPT_EOF$/{inside=0} inside' "$SCRIPT_UNDER_TEST")
 OUT=$(printf 'y\n' | SCRIPT_DIR="$BOTS" bash -e -c "$bot_section" 2>&1)
 RC=$?
-it "generated restore-volume.sh fails without restarting a bot after a bad dump"
-if [ "$RC" -eq 1 ] && ! grep -Eq '\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+it "generated restore-volume.sh rejects a bad bot dump before changing volumes or running SQL"
+if [ "$RC" -eq 1 ] && ! grep -Eq '\] (start|stop|run|exec .*psql)' "$DOCKER_LOG"; then pass
 else fail "rc=$RC" "$OUT"; fi
 teardown_sandbox
 

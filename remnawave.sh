@@ -4179,6 +4179,13 @@ restore_telegram_bots() {
             has_db_container=true
         fi
 
+        # Validate gzip before stopping the bot or replacing any volume.
+        if [ -f "$bot_db_dump" ] && ! gzip -t -- "$bot_db_dump"; then
+            echo -e "\033[1;31m   ❌ Invalid bot database dump: $bot_db_dump\033[0m"
+            failed_count=$((failed_count + 1))
+            continue
+        fi
+
         # Предупреждение перед остановкой
         echo ""
         echo -e "\033[1;33m   ⚠️  ВНИМАНИЕ! Сейчас будут выполнены следующие действия:\033[0m"
@@ -5371,6 +5378,12 @@ if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
         has_db_container=false
         if docker ps -a --format '{{.Names}}' | grep -q "^${bot_db_container}$"; then
             has_db_container=true
+        fi
+
+        if [ -f "$bot_db_dump" ] && ! gzip -t -- "$bot_db_dump"; then
+            echo "  ❌ Invalid bot database dump: $bot_db_dump"
+            bot_database_failed=true
+            continue
         fi
 
         echo ""
