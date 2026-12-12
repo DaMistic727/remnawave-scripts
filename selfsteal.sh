@@ -5535,7 +5535,7 @@ check_for_updates() {
         read -p "Would you like to update now? [Y/n]: " -r update_choice
         
         if [[ ! $update_choice =~ ^[Nn]$ ]]; then
-            update_script
+            update_script "$remote_script_version"
         else
             echo -e "${GRAY}Update skipped${NC}"
         fi
@@ -5556,7 +5556,7 @@ install_selfsteal_script_update() {
 update_script() {
     echo -e "${WHITE}🔄 Updating script...${NC}"
     local system_script="/usr/local/bin/$APP_NAME" restart_target="$0"
-    local temp_file new_version backup_file restart_choice
+    local temp_file new_version backup_file restart_choice expected_version="${1:-}"
 
     if [ "$EUID" -ne 0 ] || [ ! -f "$system_script" ]; then
         system_script=""
@@ -5581,6 +5581,11 @@ update_script() {
         rm -f "$temp_file"
         return 1
     fi
+    if [ -n "$expected_version" ] && [ "$new_version" != "$expected_version" ]; then
+        echo -e "${RED}❌ Update version changed during download. Check for updates again.${NC}"
+        rm -f "$temp_file"
+        return 1
+    fi
 
     if backup_file=$(mktemp "${TMPDIR:-/tmp}/selfsteal-backup.XXXXXX"); then
         if cp "$restart_target" "$backup_file" 2>/dev/null; then
@@ -5599,7 +5604,7 @@ update_script() {
 
     echo -e "${GREEN}✅ Updated to v$new_version${NC}"
     if IFS= read -r -p "Restart script now? [Y/n]: " restart_choice && [[ ! $restart_choice =~ ^[Nn]$ ]]; then
-        exec "$restart_target" "$@"
+        exec "$restart_target"
     fi
 }
 

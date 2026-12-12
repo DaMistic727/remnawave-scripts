@@ -35,7 +35,7 @@ run_update() {
             [ "${STUB_SWAP_FAIL:-0}" != 1 ] || return 1
             command mv "$@"
         }
-        update_script <<< n
+        update_script "${STUB_EXPECTED_VERSION:-}" <<< n
     ' "$installed" "$SANDBOX/functions.sh"
 }
 
@@ -55,6 +55,12 @@ else fail "rc=$RC" "$OUT"; fi
 OUT=$(run_update 2>&1); RC=$?
 it "selfsteal installs a valid update as an executable"
 if [ "$RC" -eq 0 ] && [ -x "$installed" ] && cmp -s "$installed" "$SANDBOX/incoming.sh"; then pass
+else fail "rc=$RC" "$OUT"; fi
+
+cp "$SANDBOX/old.sh" "$installed"
+OUT=$(STUB_EXPECTED_VERSION=2.12.2 run_update 2>&1); RC=$?
+it "selfsteal preserves the installed file if the downloaded version differs from the accepted offer"
+if [ "$RC" -eq 1 ] && cmp -s "$installed" "$SANDBOX/old.sh"; then pass
 else fail "rc=$RC" "$OUT"; fi
 
 source_options=$(awk '/^SCRIPT_URL=/{inside=1} /^# Only enable strict mode/{exit} inside' "$REPO_ROOT/selfsteal.sh")
