@@ -578,7 +578,8 @@ download_official_installer() {
     tmp=$(mktemp "${TMPDIR:-/tmp}/netbird-install.XXXXXX") || return 1
     if ! curl -fsSL --connect-timeout 15 --max-time 60 --retry-max-time 180 \
         "${CURL_RETRY_ARGS[@]}" -o "$tmp" "$NETBIRD_INSTALL_URL" \
-        || [[ ! -s "$tmp" ]] || ! sh -n "$tmp"; then
+        || [[ ! -s "$tmp" ]] || ! sh -n "$tmp" \
+        || ! grep -Eq '^[[:blank:]]*install_netbird[[:blank:]]*\([[:blank:]]*\)' "$tmp"; then
         rm -f "$tmp"
         return 1
     fi

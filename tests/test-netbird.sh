@@ -95,14 +95,22 @@ if [ "${STUB_INSTALLER_TRUNCATED:-0}" = "1" ]; then
     printf '#!/bin/sh\nif true; then\n' > "$out"
     exit 0
 fi
-cat > "$out" <<'INST'
-echo "installer $*" >> "$CALLS"
-[ "${STUB_INSTALLER_EXIT:-0}" = 0 ] || exit "$STUB_INSTALLER_EXIT"
-if [ "$1" = "--update" ]; then
-    echo "0.31.0" > "$SANDBOX/version"
-else
-    cp "$SANDBOX/netbird.tmpl" "$SANDBOX/bin/netbird"; chmod +x "$SANDBOX/bin/netbird"
+if [ "${STUB_INSTALLER_TEXT:-0}" = "1" ]; then
+    printf 'Service unavailable\n' > "$out"
+    exit 0
 fi
+cat > "$out" <<'INST'
+#!/bin/sh
+install_netbird() {
+    echo "installer $*" >> "$CALLS"
+    [ "${STUB_INSTALLER_EXIT:-0}" = 0 ] || exit "$STUB_INSTALLER_EXIT"
+    if [ "$1" = "--update" ]; then
+        echo "0.31.0" > "$SANDBOX/version"
+    else
+        cp "$SANDBOX/netbird.tmpl" "$SANDBOX/bin/netbird"; chmod +x "$SANDBOX/bin/netbird"
+    fi
+}
+install_netbird "$@"
 INST
 exit 0
 STUB
@@ -135,7 +143,7 @@ STUB
     SKIP_FIREWALL=false PURGE_CONFIG=false SETUP_KEY="" SETUP_KEY_FILE="" KEY_FROM_ARG=false
     MANAGEMENT_URL="" HOSTNAME_NAME="" WG_PORT=0 LOG_FILE="" PACKAGE_MGR=apt OS=ubuntu
     unset STUB_DOWN_EXIT STUB_UPGRADE_EXIT STUB_APT_INSTALL_EXIT STUB_CURL_FAIL STUB_INSTALLER_EXIT STUB_UFW_STATUS
-    unset STUB_CURL_STALL STUB_INSTALLER_TRUNCATED
+    unset STUB_CURL_STALL STUB_INSTALLER_TRUNCATED STUB_INSTALLER_TEXT
 }
 
 nb_teardown() {
@@ -297,6 +305,13 @@ nb_teardown
 nb_setup; nb_install_fake bin; FORCE_MODE=true; export STUB_INSTALLER_TRUNCATED=1
 out=$(in_script install_netbird)
 it "forced reinstall: a truncated installer leaves the current binary in place"
+if [[ "$out" == *"RC=4"* ]] && [ -x "$SANDBOX/bin/netbird" ]; then pass
+else fail "installed executable was removed" "$out"; fi
+nb_teardown
+
+nb_setup; nb_install_fake bin; FORCE_MODE=true; export STUB_INSTALLER_TEXT=1
+out=$(in_script install_netbird)
+it "forced reinstall: shell-parseable plain text is rejected before removing the client"
 if [[ "$out" == *"RC=4"* ]] && [ -x "$SANDBOX/bin/netbird" ]; then pass
 else fail "installed executable was removed" "$out"; fi
 nb_teardown
