@@ -49,6 +49,10 @@ docker() {
     [ "$1" = compose ] || return 1
     shift
     printf '%s\n' "$*" >> "$DOCKER_LOG"
+    if [[ " $* " == *" up -d "* ]] && [ "${STUB_FAIL_RECREATE:-0}" = "1" ] && [ ! -e "$SANDBOX/recreate-failed" ]; then
+        touch "$SANDBOX/recreate-failed"
+        return 1
+    fi
     if [[ " $* " == *" config "* ]]; then
         [ "${STUB_INVALID_CONFIG:-0}" != 1 ] || return 1
         if [ -n "${COMPOSE_VALIDATOR:-}" ]; then
@@ -76,4 +80,12 @@ it "invalid candidate configuration leaves the live Compose file intact"
 STUB_INVALID_CONFIG=1 add_shm_volume_to_compose "$COMPOSE_FILE" node >/dev/null 2>&1
 if [ "$?" -eq 1 ] && cmp -s "$COMPOSE_FILE" "$SANDBOX/original"; then pass
 else fail "invalid candidate was accepted"; fi
+
+: > "$DOCKER_LOG"
+STUB_FAIL_RECREATE=1 configure_remnanode_socket <<< 1 > "$SANDBOX/socket.log"
+it "failed recreation restores the previous YAML and reconciles only the selected service"
+if cmp -s "$COMPOSE_FILE" "$SANDBOX/original" &&
+   [ "$(grep -c 'up -d --no-deps --force-recreate node$' "$DOCKER_LOG")" -eq 2 ] &&
+   ! grep -q ' down' "$DOCKER_LOG"; then pass
+else fail "old Compose configuration and service were not recovered" "$(cat "$DOCKER_LOG")"; fi
 finish_suite
