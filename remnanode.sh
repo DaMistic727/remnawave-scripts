@@ -669,7 +669,7 @@ install_latest_xray_core() {
     # the current node build requires the pre-release Xray-core. The /releases list is
     # ordered newest-first and includes pre-releases, so we take its first entry.
     local release_json
-    release_json=$(curl -s "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=1") || true
+    release_json=$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=1" 2>/dev/null) || release_json=""
     latest_release=$(echo "$release_json" | grep -oP '"tag_name":\s*"\K(.*?)(?=")' | head -n1) || true
     local is_prerelease
     is_prerelease=$(echo "$release_json" | grep -oP '"prerelease":\s*\K(true|false)' | head -n1) || true
@@ -3532,12 +3532,14 @@ get_xray_core() {
     clear
     
     validate_version() {
-        local version="$1"
-        local response=$(curl -s "https://api.github.com/repos/XTLS/Xray-core/releases/tags/$version")
-        if echo "$response" | grep -q '"message": "Not Found"'; then
-            echo "invalid"
-        else
+        local version="$1" response
+        if response=$(curl -fsSL --connect-timeout 10 --max-time 30 \
+                "https://api.github.com/repos/XTLS/Xray-core/releases/tags/$version" 2>/dev/null) &&
+           [[ "$response" =~ \"tag_name\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]] &&
+           [ "${BASH_REMATCH[1]}" = "$version" ]; then
             echo "valid"
+        else
+            echo "invalid"
         fi
     }
     
@@ -3619,14 +3621,14 @@ get_xray_core() {
         
         if [ "$include_prereleases" = true ]; then
             echo -e "\033[38;5;8m   Including pre-releases...\033[0m"
-            latest_releases=$(curl -s "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=8")
+            latest_releases=$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=8" 2>/dev/null) || latest_releases=""
         else
             echo -e "\033[38;5;8m   Stable releases only...\033[0m"
             # XTLS помечает большинство релизов как pre-release: последний
             # стабильный тег может находиться глубоко в списке (15+ записей).
             # При маленькой per_page в выборку попадают только pre-release, и
             # фильтр ниже не находит ни одной стабильной версии.
-            latest_releases=$(curl -s "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=100")
+            latest_releases=$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=100" 2>/dev/null) || latest_releases=""
         fi
         
         if [ -z "$latest_releases" ] || echo "$latest_releases" | grep -q '"message":'; then
