@@ -634,7 +634,7 @@ assert_eq "$(compose_db_container) $(compose_db_volume)" "remnawave-db remnawave
 teardown_sandbox
 
 it "generated backup script version is bumped so existing installs regenerate it"
-assert_contains "$(head -10 "$SCRIPT_UNDER_TEST")" 'BACKUP_SCRIPT_VERSION="1.7.2"'
+assert_contains "$(head -10 "$SCRIPT_UNDER_TEST")" 'BACKUP_SCRIPT_VERSION="1.7.4"'
 
 # --- install: secrets reused from an existing .env --------------------------------
 
@@ -650,6 +650,12 @@ it "env value: an unmatched quote is left alone"
 assert_eq "$(env_file_value "$SANDBOX/.env" ODD)" '"half'
 it "env value: a missing key is empty"
 assert_eq "$(env_file_value "$SANDBOX/.env" NOPE)" ""
+printf '%s\n' "POSTGRES_USER: 'bot\\'s account'" > "$SANDBOX/.env"
+it "env value: Compose colon delimiter and escaped single quote"
+assert_eq "$(env_file_value "$SANDBOX/.env" POSTGRES_USER)" "bot's account"
+printf '%s\n' "POSTGRES_USER='bot\\'s account'" > "$SANDBOX/.env"
+it "env value: escaped single quote in an assignment"
+assert_eq "$(env_file_value "$SANDBOX/.env" POSTGRES_USER)" "bot's account"
 printf 'POSTGRES_USER=old\r\n export POSTGRES_USER = "db user" # role\r\nPOSTGRES_PASSWORD="p # = ss" # secret\r\nPOSTGRES_DB=app#1 # database\r\n' > "$SANDBOX/.env"
 pg_user='' pg_pass='' pg_db=''
 restore_read_pg_creds "$SANDBOX/.env"

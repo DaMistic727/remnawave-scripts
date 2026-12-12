@@ -60,7 +60,7 @@ esac
 # Read a literal .env assignment without evaluating the file as shell code.
 env_file_value() {
     local file="$1" key="$2" value="" line result="" rest found=false slash='\'
-    local assignment='^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*=[[:blank:]]*(.*)$'
+    local assignment='^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*[=:][[:blank:]]*(.*)$'
     local single="^'(([^'\\\\]|\\\\.)*)'[[:blank:]]*(#.*)?$"
     local double='^"(([^"\\]|\\.)*)"[[:blank:]]*(#.*)?$'
     local escape='^([^\\]*)\\(.)(.*)$'
