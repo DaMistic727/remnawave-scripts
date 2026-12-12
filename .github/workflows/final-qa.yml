@@ -1,0 +1,66 @@
+name: Final QA
+on:
+  push:
+    branches: [qa/final-review-20261212]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    name: ${{ matrix.label }} · Ubuntu 24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: PR 1
+            sha: f1de78c5553c3e3a59de177844ef9bf490f87223
+          - label: PR 2
+            sha: 85faa2bcada4e29840d7dc66d99cbfffe9175da5
+          - label: PR 3
+            sha: fc618d4b4fc5dc3ac4a048b6beec9f913eaf7ac1
+          - label: PR 4
+            sha: c09e70f0bedcad528f091fe13490824efc6375d3
+          - label: PR 5
+            sha: 720a997510732ba0c870ae23e6dcd7fa7578fd3b
+          - label: PR 6
+            sha: 29fdfb25dbe1987a508ba2d6d68223790e010c56
+          - label: PR 7
+            sha: 734abfe06c1eedf589299e1f65c4f7a7eb4020a0
+          - label: PR 8
+            sha: 86c3bf839261ddb8da3d91f7891259914b617597
+          - label: PR 9
+            sha: 797e870b4e94f039ad7afb48e1103d3738c2af67
+          - label: PR 10
+            sha: 358b7f61582a824a92539788ec3c3857fc9dbdbc
+          - label: PR 11
+            sha: 887f662828857b11e57dc2572bccab17e165b10d
+          - label: PR 12
+            sha: a898fb95ea046f049212b46e9c5952f92927e0c4
+          - label: PR 13
+            sha: e55b7969b00ccde564e0600f8de0e5290e788bf7
+          - label: PR 14
+            sha: ee41e45baa77684921e286baa16d3f6f5d5ca843
+          - label: PR 15
+            sha: 7b62d56ba99f9b5bf6651fc05f667eaa01df2c26
+          - label: PR 16
+            sha: 2676b511445b5fd6a18b01aad5cf89d4e3a8491f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tested SHA and upstream ancestry
+        env:
+          EXPECTED_HEAD: ${{ matrix.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git merge-base --is-ancestor c52fb7053f45156130365bda964187d214d8a18d HEAD
+          git diff --check c52fb7053f45156130365bda964187d214d8a18d HEAD
+      - name: Bash syntax and ShellCheck
+        run: |
+          for f in ./*.sh tests/*.sh tests/lib/*.sh; do bash -n "$f"; done
+          shellcheck --severity=error ./*.sh tests/*.sh tests/lib/*.sh
+      - name: Regression tests
+        run: bash tests/run-tests.sh
