@@ -282,7 +282,7 @@ bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnawave
 remnawave restore --file backup.tar.gz
 ```
 
-Если автоматика не сработала — ручное восстановление БД:
+Если при откате не удаётся загрузить защитный дамп, сервисы панели остаются остановленными. Чтобы загрузить дамп вручную:
 
 ```bash
 sudo remnawave down

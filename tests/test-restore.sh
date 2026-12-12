@@ -68,15 +68,24 @@ case "$1" in
                 [ "${STUB_PGDUMP_FAIL:-0}" = "1" ] && exit 1
                 printf -- '-- PostgreSQL database dump\n-- SAFETY DUMP of current data\nCREATE TABLE users (id int);\n'
                 exit 0 ;;
-            *"ON_ERROR_STOP=on"*)
-                cat > "$SANDBOX/imported.sql"
+            *" -i "*psql*)
+                input=$(cat)
+                if [[ "$input" == *"SAFETY DUMP"* ]]; then
+                    printf '%s\n' "$input" > "$SANDBOX/stdin-import-$(date +%s%N).sql"
+                    if [ "${STUB_ROLLBACK_SQL_FAIL:-0}" = "1" ]; then
+                        echo "ERROR: relation broken during rollback" >&2
+                        [[ "$*" != *"ON_ERROR_STOP=on"* ]] || exit 3
+                    fi
+                    exit 0
+                fi
+                if [[ "$*" != *"ON_ERROR_STOP=on"* ]]; then
+                    printf '%s\n' "$input" > "$SANDBOX/stdin-import-$(date +%s%N).sql"
+                    exit 0
+                fi
+                printf '%s\n' "$input" > "$SANDBOX/imported.sql"
                 [ "${STUB_IMPORT_FAIL:-0}" = "1" ] && { echo "ERROR: relation broken" >&2; exit 3; }
                 exit 0 ;;
             *"SELECT COUNT"*) echo " 5"; exit 0 ;;
-            *" -i "*psql*)
-                # rollback / bot imports read the dump from stdin
-                cat > "$SANDBOX/stdin-import-$(date +%s%N).sql"
-                exit 0 ;;
             *) exit 0 ;;
         esac ;;
 esac
@@ -316,6 +325,16 @@ assert_contains "$(tail -1 "$DOCKER_LOG")" "compose up -d"
 teardown_sandbox
 
 setup_restore_case
+export STUB_IMPORT_FAIL=1 STUB_ROLLBACK_SQL_FAIL=1
+run_restore "$SANDBOX/incoming" "$SANDBOX/incoming/backup.tar.gz"
+it "CLI restore: a SQL error in the safety dump prevents rollback success and panel restart"
+if [ "$RC" -eq 1 ] && [[ "$OUT" == *"Database rollback failed"* ]] \
+    && ! grep -Eq 'compose up -d$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+unset STUB_ROLLBACK_SQL_FAIL
+teardown_sandbox
+
+setup_restore_case
 printf -- '-- PostgreSQL database dump\nCREATE TABLE users (id int);\nINSERT INTO users VALUES (42);\n-- padding padding padding padding padding\n' > "$SANDBOX/incoming/db.sql"
 OUT=$(cd "$SANDBOX/incoming" && printf 'y\n' | restore_from_backup "db.sql" remnawave true true true "$OPT" 2>&1)
 RC=$?
@@ -432,6 +451,16 @@ it "restore.sh: the stopped services are started again after the rollback"
 assert_contains "$(tail -1 "$DOCKER_LOG")" "compose up -d"
 it "restore.sh: the extracted dump is removed on failure too"
 assert_file_missing "$TARGET/db_backup.sql"
+teardown_sandbox
+
+setup_restore_sh_case
+export STUB_IMPORT_FAIL=1 STUB_ROLLBACK_SQL_FAIL=1
+run_restore_sh 2
+it "restore.sh: a SQL error in the safety dump leaves services stopped"
+if [ "$RC" -eq 1 ] && [[ "$OUT" != *"Previous database restored"* ]] \
+    && ! grep -Eq 'compose up -d$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+unset STUB_ROLLBACK_SQL_FAIL
 teardown_sandbox
 
 setup_restore_sh_case

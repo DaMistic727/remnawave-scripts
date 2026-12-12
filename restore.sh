@@ -237,7 +237,7 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
             docker compose logs remnawave-db
             echo -e "${BLUE}Putting the previous database back from $SAFETY_DUMP...${NC}"
             if docker exec remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null \
-                && docker exec -i remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SAFETY_DUMP" >/dev/null; then
+                && docker exec -i remnawave-db psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" --set ON_ERROR_STOP=on < "$SAFETY_DUMP" >/dev/null; then
                 echo -e "${YELLOW}⚠ Previous database restored${NC}"
                 DB_CONSISTENT=true
             else
