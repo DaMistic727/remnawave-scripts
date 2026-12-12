@@ -37,18 +37,16 @@ bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnanode
 bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/selfsteal.sh) @ install
 ```
 
-Нужен только CLI, без установки всего остального? Замените `install` на **`install-script`** — он
-просто кладёт команду в `/usr/local/bin` (удобно на сервере, которым управляете удалённо, или чтобы
-прямо сейчас получить свежий CLI):
+Команда **`install-script`** устанавливает или обновляет CLI Remnawave, RemnaNode или WTM в `/usr/local/bin`.
+Пример обновления CLI панели:
 
 ```bash
 sudo bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnawave.sh) @ install-script
 ```
 
-> **GitHub заблокирован на сервере?** Каждый скрипт зеркалируется через jsDelivr — используйте вместо
-> `github.com/.../raw/main/` любой из адресов вида:
+> **GitHub заблокирован на сервере?** Скрипты репозитория можно скачать через jsDelivr:
 > `https://cdn.jsdelivr.net/gh/DigneZzZ/remnawave-scripts@main/<скрипт>.sh`
-> После установки скрипты сами переключаются на эти зеркала — в том числе при самообновлении.
+> Remnawave и RemnaNode также автоматически пробуют эти зеркала при обновлении CLI.
 
 После установки скрипт доступен как глобальная команда: `remnawave`, `remnanode`, `selfsteal` — без аргументов открывается интерактивное меню.
 
@@ -62,10 +60,10 @@ sudo bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remn
 | 🌐 **wtm.sh** | `1.6.2` | WARP + Tor: WireGuard-outbound для Xray, WARP+ | [README-warp](./README-warp.md) |
 | 🐦 **netbird.sh** | `2.0.1` | NetBird mesh-VPN: CLI / cloud-init / Ansible | [README-netbird](./README-netbird.md) |
 
-Каждый скрипт держит себя в актуальном состоянии: проверяет свою версию при `update` (и при
-открытии меню), ставит более новую **без вопросов** и повторяет вашу команду. Загрузка идёт сначала
-через GitHub, потом через зеркала jsDelivr. Чтобы поставить или обновить только CLI на сервере —
-команда `install-script`, см. таблицы команд ниже.
+Remnawave и RemnaNode проверяют версию CLI при `update` и открытии меню. Они автоматически
+устанавливают более новую версию и продолжают исходную команду. `selfsteal update` запрашивает
+подтверждение перед обновлением скрипта. Команда `wtm self-update` обновляет WTM, а
+`netbird.sh update` обновляет установленный клиент NetBird.
 
 ---
 

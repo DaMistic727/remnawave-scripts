@@ -37,18 +37,16 @@ bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnanode
 bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/selfsteal.sh) @ install
 ```
 
-Want only the CLI, without installing anything else? Swap `install` for **`install-script`** — it
-just drops the command into `/usr/local/bin` (handy on a server you manage remotely, or to grab the
-newest CLI right now):
+Use **`install-script`** to install or refresh the Remnawave, RemnaNode or WTM CLI in `/usr/local/bin`.
+For example, to refresh the panel CLI:
 
 ```bash
 sudo bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnawave.sh) @ install-script
 ```
 
-> **GitHub blocked on your server?** Every script mirrors itself through jsDelivr, so use any of these
-> instead of `github.com/.../raw/main/`:
+> **GitHub blocked on your server?** You can download the repository scripts from jsDelivr:
 > `https://cdn.jsdelivr.net/gh/DigneZzZ/remnawave-scripts@main/<script>.sh`
-> Once installed, the scripts fall back to those mirrors on their own — including for self-updates.
+> Remnawave and RemnaNode also try these mirrors automatically for CLI updates.
 
 After installation each script is a global command: `remnawave`, `remnanode`, `selfsteal` — run without arguments to open the interactive menu.
 
@@ -62,10 +60,10 @@ After installation each script is a global command: `remnawave`, `remnanode`, `s
 | 🌐 **wtm.sh** | `1.6.2` | WARP + Tor: WireGuard outbound for Xray, WARP+ | [README-warp](./README-warp.md) |
 | 🐦 **netbird.sh** | `2.0.1` | NetBird mesh VPN: CLI / cloud-init / Ansible | [README-netbird](./README-netbird.md) |
 
-Every script keeps itself up to date: it checks its own version on `update` (and when the menu
-opens), applies a newer one **without asking**, and re-runs your command. Downloads try GitHub
-first, then jsDelivr mirrors. To install or refresh just the CLI on a server, use
-`install-script` — see the command tables below.
+Remnawave and RemnaNode check the CLI version on `update` and when the interactive menu opens.
+They apply a newer version automatically and resume the original command. `selfsteal update`
+asks before applying a script update. Use `wtm self-update` for WTM and `netbird.sh update`
+to update the installed NetBird client.
 
 ---
 
