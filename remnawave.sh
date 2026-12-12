@@ -4597,12 +4597,12 @@ schedule_create_backup_script() {
     # Проверяем и исправляем поврежденный конфиг если нужно
     validate_and_fix_backup_config
     
-    cat > "$BACKUP_SCRIPT_FILE" <<'BACKUP_HEADER_EOF'
+    cat > "$BACKUP_SCRIPT_FILE" <<BACKUP_HEADER_EOF
 #!/bin/bash
 
 # Backup Script Version - used for compatibility checking
-BACKUP_SCRIPT_VERSION="1.7.4"
-BACKUP_SCRIPT_DATE="$(date '+%Y-%m-%d')"
+BACKUP_SCRIPT_VERSION="$BACKUP_SCRIPT_VERSION"
+BACKUP_SCRIPT_DATE="\$(date '+%Y-%m-%d')"
 BACKUP_HEADER_EOF
     declare -f env_file_value >> "$BACKUP_SCRIPT_FILE"
     cat >> "$BACKUP_SCRIPT_FILE" <<'BACKUP_SCRIPT_EOF'
