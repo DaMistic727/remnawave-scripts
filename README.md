@@ -267,6 +267,8 @@ remnawave schedule                   # cron schedule, retention, Telegram delive
 remnawave restore --file backup.tar.gz
 ```
 
+The standalone restore scripts stop the import or service startup if PostgreSQL fails its readiness check.
+
 Before every `update` a safety snapshot (DB dump + configs) is created under `backups/pre-update-*`. Restores are checked for panel version compatibility.
 
 <details>
