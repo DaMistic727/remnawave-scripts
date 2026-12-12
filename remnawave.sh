@@ -4047,7 +4047,7 @@ rollback_from_safety_backup() {
     else
         (
             cd "$target_dir" || exit 1
-            docker compose down >/dev/null 2>&1 || true
+            docker compose down >/dev/null 2>&1 || exit 1
 
             # The failed restore may have recreated the volume for another
             # PostgreSQL major; the dump is the source of truth now
@@ -4080,8 +4080,10 @@ rollback_from_safety_backup() {
         echo -e "\033[1;33m⚠️  Panel services left stopped because rollback did not finish\033[0m"
     elif [ "$start_services" = true ]; then
         echo -e "\033[38;5;244m   Starting services...\033[0m"
-        (cd "$target_dir" && docker compose up -d) >/dev/null 2>&1 || \
+        if ! (cd "$target_dir" && docker compose up -d) >/dev/null 2>&1; then
             echo -e "\033[1;33m⚠️  Failed to start services, check: cd $target_dir && docker compose up -d\033[0m"
+            rc=1
+        fi
     else
         (cd "$target_dir" && docker compose down) >/dev/null 2>&1 || true
     fi
