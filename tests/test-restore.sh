@@ -42,9 +42,19 @@ if [ "$1" = "compose" ]; then
                 [ -f "$SANDBOX/running" ] && echo "cid0123456789"
             fi
             exit 0 ;;
-        down|stop) rm -f "$SANDBOX/running"; exit 0 ;;
-        up) touch "$SANDBOX/running"; exit 0 ;;
-        config) exit 1 ;;
+        down|stop)
+            if [ "$1" = down ] && grep -q '^invalid compose$' docker-compose.yml; then exit 1; fi
+            rm -f "$SANDBOX/running"; exit 0 ;;
+        up)
+            if grep -q '^invalid compose$' docker-compose.yml; then exit 1; fi
+            if [ "$*" = "up -d" ] && [ "${STUB_FAIL_START_ONCE:-0}" = "1" ] && [ ! -e "$SANDBOX/start-failed" ]; then
+                touch "$SANDBOX/start-failed"
+                exit 1
+            fi
+            touch "$SANDBOX/running"; exit 0 ;;
+        config)
+            [ "$2" = "--quiet" ] && ! grep -q '^invalid compose$' docker-compose.yml
+            exit $? ;;
         *) exit 0 ;;
     esac
 fi
@@ -69,7 +79,12 @@ case "$1" in
                 printf -- '-- PostgreSQL database dump\n-- SAFETY DUMP of current data\nCREATE TABLE users (id int);\n'
                 exit 0 ;;
             *"ON_ERROR_STOP=on"*)
-                cat > "$SANDBOX/imported.sql"
+                input=$(cat)
+                if [[ "$input" == *"SAFETY DUMP"* ]]; then
+                    printf '%s\n' "$input" > "$SANDBOX/stdin-import-$(date +%s%N).sql"
+                    exit 0
+                fi
+                printf '%s\n' "$input" > "$SANDBOX/imported.sql"
                 [ "${STUB_IMPORT_FAIL:-0}" = "1" ] && { echo "ERROR: relation broken" >&2; exit 3; }
                 exit 0 ;;
             *"SELECT COUNT"*) echo " 5"; exit 0 ;;
@@ -438,6 +453,46 @@ setup_restore_sh_case
 run_restore_sh 1
 it "restore.sh (full) succeeds and leaves no db_backup.sql in the compose dir"
 if [ "$RC" -eq 0 ] && [ ! -e "$TARGET/db_backup.sql" ]; then pass; else fail "rc=$RC" "$(ls -A "$TARGET")"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'original env\n' > "$TARGET/.env.original"
+cp "$TARGET/.env.original" "$TARGET/.env"
+printf 'new file\n' > "$SANDBOX/rb/new.conf"
+"$REAL_TAR" -czf "$SANDBOX/incoming/rb.tar.gz" -C "$SANDBOX/rb" .
+STUB_IMPORT_FAIL=1 run_restore_sh 1
+it "restore.sh rolls back overwritten and added configuration after a failed full import"
+if [ "$RC" -ne 0 ] && cmp -s "$TARGET/.env.original" "$TARGET/.env" && [ ! -e "$TARGET/new.conf" ]; then pass
+else fail "full restore left changed configuration" "$OUT"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'original env\n' > "$TARGET/.env.original"
+cp "$TARGET/.env.original" "$TARGET/.env"
+STUB_FAIL_START_ONCE=1 run_restore_sh 1
+it "restore.sh restores configuration and the safety dump after startup fails following import"
+if [ "$RC" -ne 0 ] && cmp -s "$TARGET/.env.original" "$TARGET/.env" && [[ "$OUT" == *"Previous database restored"* ]] && [ -f "$SANDBOX/running" ]; then pass
+else fail "startup failure failed to roll back" "$OUT"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'invalid compose\n' > "$SANDBOX/rb/docker-compose.yml"
+"$REAL_TAR" -czf "$SANDBOX/incoming/rb.tar.gz" -C "$SANDBOX/rb" .
+run_restore_sh 1
+it "restore.sh restarts the previous project when the restored Compose file is invalid"
+if [ "$RC" -ne 0 ] && grep -q '^services:$' "$TARGET/docker-compose.yml" &&
+   [ -f "$SANDBOX/running" ] && ! grep -Eq 'compose up -d remnawave-db|pg_dump' "$DOCKER_LOG"; then pass
+else fail "invalid configuration affected the previous deployment" "$OUT"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'original configuration\n' > "$TARGET/.env"
+OUT=$(cd "$SANDBOX" && printf '3\n%s\n%s\n1\nn\n' "$TARGET" "$SANDBOX/incoming/rb.tar.gz" \
+    | POSTGRES_USER=postgres POSTGRES_DB=postgres POSTGRES_PASSWORD=postgres bash "$REPO_ROOT/restore.sh" 2>&1)
+RC=$?
+it "restore.sh: declining a full restore preserves the live configuration"
+if [ "$RC" -ne 0 ] && [ "$(cat "$TARGET/.env")" = 'original configuration' ] && [ ! -s "$DOCKER_LOG" ]; then pass
+else fail "restore changed files or called Docker before confirmation" "$OUT"; fi
 teardown_sandbox
 
 # --- remnawave-backup.sh "entire folder": a stale dump never replaces the fresh one
