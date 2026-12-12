@@ -243,6 +243,10 @@ if [ "$mode" = "1" ]; then
         fi
     fi
     apply_restore_files "$RESTORE_STAGE" || exit 1
+    if ! docker compose config --quiet; then
+        echo -e "${RED}✖ Error: Restored Compose configuration is invalid${NC}"
+        exit 1
+    fi
 fi
 
 if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
@@ -291,11 +295,13 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
     done
 
     # Save the current database before changing its schema.
-    SAFETY_DUMP=$(mktemp "${RESTORE_PATH%/}_pre_restore_$(date +%Y%m%d_%H%M%S).XXXXXX") || exit 1
+    SAFETY_DIR=$(mktemp -d "${RESTORE_PATH%/}_pre_restore_$(date +%Y%m%d_%H%M%S).XXXXXX") || exit 1
+    SAFETY_DUMP="$SAFETY_DIR/database.sql"
     echo -e "${BLUE}Saving current database to $SAFETY_DUMP...${NC}"
     if ! docker exec remnawave-db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$SAFETY_DUMP" ||
        [ ! -s "$SAFETY_DUMP" ]; then
         rm -f -- "$SAFETY_DUMP"
+        rmdir -- "$SAFETY_DIR"
         echo -e "${RED}✖ Could not dump the current database${NC}"
         exit 1
     fi

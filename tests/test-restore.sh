@@ -42,14 +42,19 @@ if [ "$1" = "compose" ]; then
                 [ -f "$SANDBOX/running" ] && echo "cid0123456789"
             fi
             exit 0 ;;
-        down|stop) rm -f "$SANDBOX/running"; exit 0 ;;
+        down|stop)
+            if [ "$1" = down ] && grep -q '^invalid compose$' docker-compose.yml; then exit 1; fi
+            rm -f "$SANDBOX/running"; exit 0 ;;
         up)
+            if grep -q '^invalid compose$' docker-compose.yml; then exit 1; fi
             if [ "$*" = "up -d" ] && [ "${STUB_FAIL_START_ONCE:-0}" = "1" ] && [ ! -e "$SANDBOX/start-failed" ]; then
                 touch "$SANDBOX/start-failed"
                 exit 1
             fi
             touch "$SANDBOX/running"; exit 0 ;;
-        config) exit 1 ;;
+        config)
+            [ "$2" = "--quiet" ] && ! grep -q '^invalid compose$' docker-compose.yml
+            exit $? ;;
         *) exit 0 ;;
     esac
 fi
@@ -468,6 +473,16 @@ STUB_FAIL_START_ONCE=1 run_restore_sh 1
 it "restore.sh restores configuration and the safety dump after startup fails following import"
 if [ "$RC" -ne 0 ] && cmp -s "$TARGET/.env.original" "$TARGET/.env" && [[ "$OUT" == *"Previous database restored"* ]] && [ -f "$SANDBOX/running" ]; then pass
 else fail "startup failure failed to roll back" "$OUT"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'invalid compose\n' > "$SANDBOX/rb/docker-compose.yml"
+"$REAL_TAR" -czf "$SANDBOX/incoming/rb.tar.gz" -C "$SANDBOX/rb" .
+run_restore_sh 1
+it "restore.sh restarts the previous project when the restored Compose file is invalid"
+if [ "$RC" -ne 0 ] && grep -q '^services:$' "$TARGET/docker-compose.yml" &&
+   [ -f "$SANDBOX/running" ] && ! grep -Eq 'compose up -d remnawave-db|pg_dump' "$DOCKER_LOG"; then pass
+else fail "invalid configuration affected the previous deployment" "$OUT"; fi
 teardown_sandbox
 
 setup_restore_sh_case
