@@ -43,7 +43,12 @@ if [ "$1" = "compose" ]; then
             fi
             exit 0 ;;
         down|stop) rm -f "$SANDBOX/running"; exit 0 ;;
-        up) touch "$SANDBOX/running"; exit 0 ;;
+        up)
+            if [ "$*" = "up -d" ] && [ "${STUB_FAIL_START_ONCE:-0}" = "1" ] && [ ! -e "$SANDBOX/start-failed" ]; then
+                touch "$SANDBOX/start-failed"
+                exit 1
+            fi
+            touch "$SANDBOX/running"; exit 0 ;;
         config) exit 1 ;;
         *) exit 0 ;;
     esac
@@ -69,7 +74,12 @@ case "$1" in
                 printf -- '-- PostgreSQL database dump\n-- SAFETY DUMP of current data\nCREATE TABLE users (id int);\n'
                 exit 0 ;;
             *"ON_ERROR_STOP=on"*)
-                cat > "$SANDBOX/imported.sql"
+                input=$(cat)
+                if [[ "$input" == *"SAFETY DUMP"* ]]; then
+                    printf '%s\n' "$input" > "$SANDBOX/stdin-import-$(date +%s%N).sql"
+                    exit 0
+                fi
+                printf '%s\n' "$input" > "$SANDBOX/imported.sql"
                 [ "${STUB_IMPORT_FAIL:-0}" = "1" ] && { echo "ERROR: relation broken" >&2; exit 3; }
                 exit 0 ;;
             *"SELECT COUNT"*) echo " 5"; exit 0 ;;
@@ -438,6 +448,26 @@ setup_restore_sh_case
 run_restore_sh 1
 it "restore.sh (full) succeeds and leaves no db_backup.sql in the compose dir"
 if [ "$RC" -eq 0 ] && [ ! -e "$TARGET/db_backup.sql" ]; then pass; else fail "rc=$RC" "$(ls -A "$TARGET")"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'original env\n' > "$TARGET/.env.original"
+cp "$TARGET/.env.original" "$TARGET/.env"
+printf 'new file\n' > "$SANDBOX/rb/new.conf"
+"$REAL_TAR" -czf "$SANDBOX/incoming/rb.tar.gz" -C "$SANDBOX/rb" .
+STUB_IMPORT_FAIL=1 run_restore_sh 1
+it "restore.sh rolls back overwritten and added configuration after a failed full import"
+if [ "$RC" -ne 0 ] && cmp -s "$TARGET/.env.original" "$TARGET/.env" && [ ! -e "$TARGET/new.conf" ]; then pass
+else fail "full restore left changed configuration" "$OUT"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'original env\n' > "$TARGET/.env.original"
+cp "$TARGET/.env.original" "$TARGET/.env"
+STUB_FAIL_START_ONCE=1 run_restore_sh 1
+it "restore.sh restores configuration and the safety dump after startup fails following import"
+if [ "$RC" -ne 0 ] && cmp -s "$TARGET/.env.original" "$TARGET/.env" && [[ "$OUT" == *"Previous database restored"* ]] && [ -f "$SANDBOX/running" ]; then pass
+else fail "startup failure failed to roll back" "$OUT"; fi
 teardown_sandbox
 
 setup_restore_sh_case
