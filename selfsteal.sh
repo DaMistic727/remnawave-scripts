@@ -19,7 +19,6 @@ fi
 # Debug mode - set via --debug flag
 DEBUG_MODE=false
 SCRIPT_URL="https://raw.githubusercontent.com/dignezzz/remnawave-scripts/main/selfsteal.sh"
-UPDATE_URL="$SCRIPT_URL"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -42,6 +41,8 @@ while [[ $# -gt 0 ]]; do
         ;;
     esac
 done
+
+UPDATE_URL="$SCRIPT_URL"
 
 # Only enable strict mode if not debugging
 if [ "$DEBUG_MODE" = true ]; then
@@ -5505,7 +5506,7 @@ check_for_updates() {
     # Get latest version from GitHub script
     echo -e "${WHITE}📝 Fetching latest script version...${NC}"
     local remote_script_version
-    remote_script_version=$(curl -s "$UPDATE_URL" 2>/dev/null | grep "^SCRIPT_VERSION=" | cut -d'"' -f2)
+    remote_script_version=$(curl -fsSL --connect-timeout 10 --max-time 30 "$UPDATE_URL" 2>/dev/null | grep "^SCRIPT_VERSION=" | cut -d'"' -f2) || remote_script_version=""
     
     if [ -z "$remote_script_version" ]; then
         echo -e "${YELLOW}⚠️  Unable to fetch latest version${NC}"
@@ -5541,70 +5542,64 @@ check_for_updates() {
     fi
 }
 
-# Update script function
+# Stage on the destination filesystem so a failed copy cannot truncate the live file.
+install_selfsteal_script_update() {
+    local source="$1" target="$2" stage
+    target=$(readlink -f "$target") || return 1
+    stage=$(mktemp "${target}.update.XXXXXX") || return 1
+    if ! install -m 755 "$source" "$stage" || ! mv -f "$stage" "$target"; then
+        rm -f "$stage"
+        return 1
+    fi
+}
+
 update_script() {
     echo -e "${WHITE}🔄 Updating script...${NC}"
-    
-    # Create backup
-    local backup_file="/tmp/caddy-selfsteal-backup-$(date +%Y%m%d_%H%M%S).sh"
-    if cp "$0" "$backup_file" 2>/dev/null; then
-        echo -e "${GRAY}💾 Backup created: $backup_file${NC}"
+    local system_script="/usr/local/bin/$APP_NAME" restart_target="$0"
+    local temp_file new_version backup_file restart_choice
+
+    if [ "$EUID" -ne 0 ] || [ ! -f "$system_script" ]; then
+        system_script=""
     fi
-    
-    # Download new version
-    local temp_file="/tmp/caddy-selfsteal-update-$$.sh"
-    
-    if curl -fsSL "$UPDATE_URL" -o "$temp_file" 2>/dev/null; then
-        # Verify downloaded file
-        if [ -s "$temp_file" ] && head -1 "$temp_file" | grep -q "#!/"; then
-            # Get new version from downloaded script
-            local new_version=$(grep "^SCRIPT_VERSION=" "$temp_file" | cut -d'"' -f2)
-            
-            # Check if running as root for system-wide update
-            if [ "$EUID" -eq 0 ]; then
-                # Update system installation
-                if [ -f "/usr/local/bin/$APP_NAME" ]; then
-                    cp "$temp_file" "/usr/local/bin/$APP_NAME"
-                    chmod +x "/usr/local/bin/$APP_NAME"
-                    echo -e "${GREEN}✅ System script updated successfully${NC}"
-                fi
-                
-                # Update current script if different location
-                if [ "$0" != "/usr/local/bin/$APP_NAME" ]; then
-                    cp "$temp_file" "$0"
-                    chmod +x "$0"
-                    echo -e "${GREEN}✅ Current script updated successfully${NC}"
-                fi
-            else
-                # User-level update
-                cp "$temp_file" "$0"
-                chmod +x "$0"
-                echo -e "${GREEN}✅ Script updated successfully${NC}"
-                echo -e "${YELLOW}💡 Run with sudo to update system-wide installation${NC}"
-            fi
-            
-            rm -f "$temp_file"
-            
-            echo
-            echo -e "${WHITE}🎉 Update completed!${NC}"
-            echo -e "${WHITE}📝 Updated to version: ${GRAY}v$new_version${NC}"
-            echo -e "${GRAY}Please restart the script to use the new version${NC}"
-            echo
-            
-            read -p "Restart script now? [Y/n]: " -r restart_choice
-            if [[ ! $restart_choice =~ ^[Nn]$ ]]; then
-                echo -e "${GRAY}Restarting...${NC}"
-                exec "$0" "$@"
-            fi
-        else
-            echo -e "${RED}❌ Downloaded file appears to be corrupted${NC}"
-            rm -f "$temp_file"
-            return 1
-        fi
-    else
+    if [ ! -f "$restart_target" ]; then
+        restart_target="$system_script"
+    fi
+    if [ -z "$restart_target" ]; then
+        echo -e "${RED}❌ No installed script to update. Run selfsteal install first.${NC}"
+        return 1
+    fi
+
+    temp_file=$(mktemp "${TMPDIR:-/tmp}/selfsteal-update.XXXXXX") || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 90 "$UPDATE_URL" -o "$temp_file" 2>/dev/null; then
         echo -e "${RED}❌ Failed to download update${NC}"
         rm -f "$temp_file"
         return 1
+    fi
+    new_version=$(awk -F '"' '/^SCRIPT_VERSION="[^"]+"$/ { print $2; exit }' "$temp_file")
+    if [ -z "$new_version" ] || ! head -n1 "$temp_file" | grep -q '^#!' || ! bash -n "$temp_file" 2>/dev/null; then
+        echo -e "${RED}❌ Downloaded file is not a valid Selfsteal script${NC}"
+        rm -f "$temp_file"
+        return 1
+    fi
+
+    if backup_file=$(mktemp "${TMPDIR:-/tmp}/selfsteal-backup.XXXXXX"); then
+        if cp "$restart_target" "$backup_file" 2>/dev/null; then
+            echo -e "${GRAY}💾 Backup created: $backup_file${NC}"
+        else
+            rm -f "$backup_file"
+        fi
+    fi
+    if { [ -n "$system_script" ] && ! install_selfsteal_script_update "$temp_file" "$system_script"; } ||
+       { [ -f "$0" ] && [ ! "$0" -ef "$system_script" ] && ! install_selfsteal_script_update "$temp_file" "$0"; }; then
+        echo -e "${RED}❌ Failed to install update${NC}"
+        rm -f "$temp_file"
+        return 1
+    fi
+    rm -f "$temp_file"
+
+    echo -e "${GREEN}✅ Updated to v$new_version${NC}"
+    if IFS= read -r -p "Restart script now? [Y/n]: " restart_choice && [[ ! $restart_choice =~ ^[Nn]$ ]]; then
+        exec "$restart_target" "$@"
     fi
 }
 
@@ -5613,7 +5608,7 @@ check_for_updates_silent() {
     # Simple silent check for updates
     if command -v curl >/dev/null 2>&1; then
         local remote_script_version
-        remote_script_version=$(timeout 5 curl -s "$UPDATE_URL" 2>/dev/null | grep "^SCRIPT_VERSION=" | cut -d'"' -f2 2>/dev/null)
+        remote_script_version=$(curl -fsSL --connect-timeout 3 --max-time 5 "$UPDATE_URL" 2>/dev/null | grep "^SCRIPT_VERSION=" | cut -d'"' -f2 2>/dev/null)
         
         if [ -n "$remote_script_version" ] && [ "$SCRIPT_VERSION" != "$remote_script_version" ]; then
             echo -e "${YELLOW}💡 Update available: v$remote_script_version (current: v$SCRIPT_VERSION)${NC}"
