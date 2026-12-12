@@ -4,7 +4,7 @@
 # VERSION=6.8.1
 
 SCRIPT_VERSION="6.8.1"
-BACKUP_SCRIPT_VERSION="1.7.1"  # Версия backup скрипта создаваемого Schedule функцией
+BACKUP_SCRIPT_VERSION="1.7.4"  # Версия backup скрипта создаваемого Schedule функцией
 
 # Original invocation, captured before any shifting, so a self-update can
 # re-exec the new script with exactly the command the user typed.
@@ -3444,9 +3444,9 @@ restore_read_pg_creds() {
     local env_file="$1" v
     pg_user="postgres"; pg_pass="postgres"; pg_db="postgres"
     [ -f "$env_file" ] || return 0
-    v=$(grep "^POSTGRES_USER=" "$env_file" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$v" ] && pg_user="$v"
-    v=$(grep "^POSTGRES_PASSWORD=" "$env_file" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$v" ] && pg_pass="$v"
-    v=$(grep "^POSTGRES_DB=" "$env_file" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$v" ] && pg_db="$v"
+    v=$(env_file_value "$env_file" POSTGRES_USER); [ -n "$v" ] && pg_user="$v"
+    v=$(env_file_value "$env_file" POSTGRES_PASSWORD); [ -n "$v" ] && pg_pass="$v"
+    v=$(env_file_value "$env_file" POSTGRES_DB); [ -n "$v" ] && pg_db="$v"
     return 0
 }
 
@@ -4359,9 +4359,12 @@ verify_restore_integrity() {
     local postgres_password="postgres"
     local postgres_db="postgres"
     if [ -f "$target_dir/.env" ]; then
-        postgres_user=$(grep "^POSTGRES_USER=" "$target_dir/.env" 2>/dev/null | cut -d'=' -f2 || echo "postgres")
-        postgres_password=$(grep "^POSTGRES_PASSWORD=" "$target_dir/.env" 2>/dev/null | cut -d'=' -f2 || echo "postgres")
-        postgres_db=$(grep "^POSTGRES_DB=" "$target_dir/.env" 2>/dev/null | cut -d'=' -f2 || echo "postgres")
+        postgres_user=$(env_file_value "$target_dir/.env" POSTGRES_USER)
+        postgres_user=${postgres_user:-postgres}
+        postgres_password=$(env_file_value "$target_dir/.env" POSTGRES_PASSWORD)
+        postgres_password=${postgres_password:-postgres}
+        postgres_db=$(env_file_value "$target_dir/.env" POSTGRES_DB)
+        postgres_db=${postgres_db:-postgres}
     fi
     
     # ===== Проверка 1: Файлы конфигурации (2 балла) =====
@@ -4562,12 +4565,15 @@ schedule_create_backup_script() {
     # Проверяем и исправляем поврежденный конфиг если нужно
     validate_and_fix_backup_config
     
-    cat > "$BACKUP_SCRIPT_FILE" <<'BACKUP_SCRIPT_EOF'
+    cat > "$BACKUP_SCRIPT_FILE" <<BACKUP_HEADER_EOF
 #!/bin/bash
 
 # Backup Script Version - used for compatibility checking
-BACKUP_SCRIPT_VERSION="1.7.1"
-BACKUP_SCRIPT_DATE="$(date '+%Y-%m-%d')"
+BACKUP_SCRIPT_VERSION="$BACKUP_SCRIPT_VERSION"
+BACKUP_SCRIPT_DATE="\$(date '+%Y-%m-%d')"
+BACKUP_HEADER_EOF
+    declare -f env_file_value >> "$BACKUP_SCRIPT_FILE"
+    cat >> "$BACKUP_SCRIPT_FILE" <<'BACKUP_SCRIPT_EOF'
 
 # Archives, dumps and temp copies contain the DB and .env secrets: root-only
 umask 077
@@ -4765,9 +4771,12 @@ postgres_password="postgres"
 postgres_db="postgres"
 
 if [ -f "$APP_DIR/.env" ]; then
-    postgres_user=$(grep "^POSTGRES_USER=" "$APP_DIR/.env" | head -1 | cut -d'=' -f2- 2>/dev/null | sed 's/^"//;s/"$//' || echo "postgres")
-    postgres_password=$(grep "^POSTGRES_PASSWORD=" "$APP_DIR/.env" | head -1 | cut -d'=' -f2- 2>/dev/null | sed 's/^"//;s/"$//' || echo "postgres")
-    postgres_db=$(grep "^POSTGRES_DB=" "$APP_DIR/.env" | head -1 | cut -d'=' -f2- 2>/dev/null | sed 's/^"//;s/"$//' || echo "postgres")
+    postgres_user=$(env_file_value "$APP_DIR/.env" POSTGRES_USER)
+    postgres_user=${postgres_user:-postgres}
+    postgres_password=$(env_file_value "$APP_DIR/.env" POSTGRES_PASSWORD)
+    postgres_password=${postgres_password:-postgres}
+    postgres_db=$(env_file_value "$APP_DIR/.env" POSTGRES_DB)
+    postgres_db=${postgres_db:-postgres}
 fi
 
 # DB container / volume names come from docker-compose.yml: a panel restored
@@ -5628,7 +5637,7 @@ if [ "$TELEGRAM_ENABLED" = "true" ];
     # Читаем прокси из .env панели (если задан и раскомментирован)
     telegram_proxy=""
     if [ -f "$APP_DIR/.env" ]; then
-        telegram_proxy=$(grep "^TELEGRAM_BOT_PROXY=" "$APP_DIR/.env" 2>/dev/null | cut -d'=' -f2- | sed 's/^"//;s/"$//' || true)
+        telegram_proxy=$(env_file_value "$APP_DIR/.env" TELEGRAM_BOT_PROXY)
         if [ -n "$telegram_proxy" ] && [ "$telegram_proxy" != "change_me" ]; then
             log_message "Using Telegram proxy: $(printf '%s' "$telegram_proxy" | sed -E 's#^([a-zA-Z0-9+.-]+://)?[^/]*@#\1***@#')"
         else
@@ -7813,9 +7822,9 @@ restore_database_in_existing_installation() {
     # (-f2- не обрезает пароли со знаком '='; кавычки срезаем)
     if [ -f "$target_dir/.env" ]; then
         local env_val
-        env_val=$(grep "^POSTGRES_USER=" "$target_dir/.env" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$env_val" ] && postgres_user="$env_val"
-        env_val=$(grep "^POSTGRES_PASSWORD=" "$target_dir/.env" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$env_val" ] && postgres_password="$env_val"
-        env_val=$(grep "^POSTGRES_DB=" "$target_dir/.env" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$env_val" ] && postgres_db="$env_val"
+        env_val=$(env_file_value "$target_dir/.env" POSTGRES_USER); [ -n "$env_val" ] && postgres_user="$env_val"
+        env_val=$(env_file_value "$target_dir/.env" POSTGRES_PASSWORD); [ -n "$env_val" ] && postgres_password="$env_val"
+        env_val=$(env_file_value "$target_dir/.env" POSTGRES_DB); [ -n "$env_val" ] && postgres_db="$env_val"
         echo -e "\033[38;5;244m   Using database credentials from .env file\033[0m"
     fi
     
@@ -8048,7 +8057,7 @@ schedule_test_telegram() {
     # Читаем прокси из .env панели (если задан и раскомментирован)
     local tg_proxy=""
     if [ -f "$ENV_FILE" ]; then
-        tg_proxy=$(grep "^TELEGRAM_BOT_PROXY=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | sed 's/^"//;s/"$//' || true)
+        tg_proxy=$(env_file_value "$ENV_FILE" TELEGRAM_BOT_PROXY)
         [ "$tg_proxy" = "change_me" ] && tg_proxy=""
         if [ -n "$tg_proxy" ]; then
             echo -e "\033[38;5;244mUsing proxy: $(printf '%s' "$tg_proxy" | sed -E 's#^([a-zA-Z0-9+.-]+://)?[^/]*@#\1***@#')\033[0m"
@@ -11872,19 +11881,50 @@ ask_short_uuid_settings() {
     done
 }
 
-# Value of KEY in an .env file: CR (CRLF files) removed, then one pair of
-# matching surrounding quotes stripped. Quote characters inside the value stay.
+# Read a literal .env assignment without evaluating the file as shell code.
 env_file_value() {
-    local file="$1" key="$2" v
-    v=$(grep -E "^${key}=" "$file" 2>/dev/null | head -1 | cut -d'=' -f2-)
-    v="${v//$'\r'/}"
-    if [ "${#v}" -ge 2 ]; then
-        case "$v" in
-            \"*\") v="${v:1:${#v}-2}" ;;
-            \'*\') v="${v:1:${#v}-2}" ;;
-        esac
+    local file="$1" key="$2" value="" line result="" rest found=false slash='\'
+    local assignment='^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*[=:][[:blank:]]*(.*)$'
+    local single="^'(([^'\\\\]|\\\\.)*)'[[:blank:]]*(#.*)?$"
+    local double='^"(([^"\\]|\\.)*)"[[:blank:]]*(#.*)?$'
+    local escape='^([^\\]*)\\(.)(.*)$'
+
+    if [ -f "$file" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%$'\r'}
+            if [[ "$line" =~ $assignment ]] && [ "${BASH_REMATCH[2]}" = "$key" ]; then
+                value=${BASH_REMATCH[3]}
+                found=true
+            fi
+        done < "$file"
     fi
-    printf '%s' "$v"
+
+    if [ "$found" = false ]; then
+        printf '%s' "${3-}"
+        return 0
+    fi
+    if [[ "$value" =~ $single ]]; then
+        value=${BASH_REMATCH[1]}
+        value=${value//\\\'/\'}
+    elif [[ "$value" =~ $double ]]; then
+        rest=${BASH_REMATCH[1]}
+        while [[ "$rest" =~ $escape ]]; do
+            result+=${BASH_REMATCH[1]}
+            case "${BASH_REMATCH[2]}" in
+                n) result+=$'\n' ;;
+                r) result+=$'\r' ;;
+                t) result+=$'\t' ;;
+                '"'|'\') result+=${BASH_REMATCH[2]} ;;
+                *) result+="$slash${BASH_REMATCH[2]}" ;;
+            esac
+            rest=${BASH_REMATCH[3]}
+        done
+        value=$result$rest
+    elif [[ "$value" != \"* && "$value" != \'* ]]; then
+        value=${value%%[[:blank:]]#*}
+        value=${value%"${value##*[![:blank:]]}"}
+    fi
+    printf '%s' "$value"
 }
 
 install_remnawave() {
@@ -13450,9 +13490,9 @@ uninstall_command() {
     detect_compose
     local db_container="${APP_NAME}-db"
     local db_user db_pass db_name
-    db_user=$(grep "^POSTGRES_USER=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2- | tr -d '"' | tr -d "'")
-    db_pass=$(grep "^POSTGRES_PASSWORD=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2- | tr -d '"' | tr -d "'")
-    db_name=$(grep "^POSTGRES_DB=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d'=' -f2- | tr -d '"' | tr -d "'")
+    db_user=$(env_file_value "$ENV_FILE" POSTGRES_USER)
+    db_pass=$(env_file_value "$ENV_FILE" POSTGRES_PASSWORD)
+    db_name=$(env_file_value "$ENV_FILE" POSTGRES_DB)
     [ -z "$db_user" ] && db_user="postgres"
     [ -z "$db_pass" ] && db_pass="postgres"
     [ -z "$db_name" ] && db_name="postgres"
@@ -15302,9 +15342,9 @@ create_pre_update_backup() {
     # Read Postgres credentials from .env (fallback to defaults)
     local pg_user="postgres" pg_pass="postgres" pg_db="postgres" v
     if [ -f "$ENV_FILE" ]; then
-        v=$(grep "^POSTGRES_USER=" "$ENV_FILE" | head -1 | cut -d'=' -f2- | tr -d '"'); [ -n "$v" ] && pg_user="$v"
-        v=$(grep "^POSTGRES_PASSWORD=" "$ENV_FILE" | head -1 | cut -d'=' -f2- | tr -d '"'); [ -n "$v" ] && pg_pass="$v"
-        v=$(grep "^POSTGRES_DB=" "$ENV_FILE" | head -1 | cut -d'=' -f2- | tr -d '"'); [ -n "$v" ] && pg_db="$v"
+        v=$(env_file_value "$ENV_FILE" POSTGRES_USER); [ -n "$v" ] && pg_user="$v"
+        v=$(env_file_value "$ENV_FILE" POSTGRES_PASSWORD); [ -n "$v" ] && pg_pass="$v"
+        v=$(env_file_value "$ENV_FILE" POSTGRES_DB); [ -n "$v" ] && pg_db="$v"
     fi
 
     # Copy config files (best-effort)
@@ -15435,9 +15475,9 @@ upgrade_postgres_command() {
     # DB credentials are needed for readiness checks, the dump and the import
     local pg_user="postgres" pg_pass="postgres" pg_db="postgres" v
     if [ -f "$ENV_FILE" ]; then
-        v=$(grep "^POSTGRES_USER=" "$ENV_FILE" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$v" ] && pg_user="$v"
-        v=$(grep "^POSTGRES_PASSWORD=" "$ENV_FILE" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$v" ] && pg_pass="$v"
-        v=$(grep "^POSTGRES_DB=" "$ENV_FILE" | head -1 | cut -d'=' -f2- | sed 's/^"//;s/"$//'); [ -n "$v" ] && pg_db="$v"
+        v=$(env_file_value "$ENV_FILE" POSTGRES_USER); [ -n "$v" ] && pg_user="$v"
+        v=$(env_file_value "$ENV_FILE" POSTGRES_PASSWORD); [ -n "$v" ] && pg_pass="$v"
+        v=$(env_file_value "$ENV_FILE" POSTGRES_DB); [ -n "$v" ] && pg_db="$v"
     fi
 
     # --- Step 1: make sure the OLD database is running so we can dump it -------

@@ -14,6 +14,8 @@ eval "$(awk -v names="^(${RESTORE_FUNCS})\\\\(\\\\) \\\\{$" '
     inside && $0 == "}" { inside = 0 }
 ' "$SCRIPT_UNDER_TEST")"
 
+eval "$(awk '/^env_file_value\(\) \{$/{f=1} f{print} f && $0=="}"{exit}' "$SCRIPT_UNDER_TEST")"
+
 for fn in ${RESTORE_FUNCS//|/ }; do
     declare -F "$fn" >/dev/null || { echo "FATAL: $fn not found in remnawave.sh" >&2; exit 1; }
 done
@@ -440,6 +442,22 @@ it "restore.sh (full) succeeds and leaves no db_backup.sql in the compose dir"
 if [ "$RC" -eq 0 ] && [ ! -e "$TARGET/db_backup.sql" ]; then pass; else fail "rc=$RC" "$(ls -A "$TARGET")"; fi
 teardown_sandbox
 
+setup_restore_sh_case
+printf 'export POSTGRES_USER = "db user" # role\r\nPOSTGRES_DB=app#1\r\nPOSTGRES_PASSWORD="p # = ss" # secret\r\n' > "$TARGET/.env"
+run_restore_sh 2
+it "restore.sh uses the parsed database user and name for PostgreSQL commands"
+if [ "$RC" -eq 0 ] && grep -Fq 'pg_dump -U db user -d app#1' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+
+OUT=$(printf '3\n%s\n2\n123:fixture\n-123\n\n' "$TARGET" \
+    | STUB_CONTAINERS=remnawave-db bash "$REPO_ROOT/remnawave-backup.sh" 2>&1)
+RC=$?
+it "the standalone backup installer preserves spaces, hash, and equals in credentials"
+bash -c 'eval "$(grep -E "^POSTGRES_(USER|PASSWORD|DB)=" "$1")"
+    [ "$POSTGRES_USER" = "db user" ] && [ "$POSTGRES_PASSWORD" = "p # = ss" ] && [ "$POSTGRES_DB" = "app#1" ]' _ "$TARGET/backup.sh"
+if [ "$?" -eq 0 ] && [ "$RC" -eq 0 ]; then pass; else fail "rc=$RC" "$OUT"; fi
+teardown_sandbox
+
 # --- remnawave-backup.sh "entire folder": a stale dump never replaces the fresh one
 
 it "remnawave-backup.sh entire-folder copy skips db_backup.sql* and backups/"
@@ -479,11 +497,10 @@ assert_eq "$(compose_db_container) $(compose_db_volume)" "remnawave-db remnawave
 teardown_sandbox
 
 it "generated backup script version is bumped so existing installs regenerate it"
-assert_contains "$bk" 'BACKUP_SCRIPT_VERSION="1.7.1"'
+assert_contains "$(head -10 "$SCRIPT_UNDER_TEST")" 'BACKUP_SCRIPT_VERSION="1.7.4"'
 
 # --- install: secrets reused from an existing .env --------------------------------
 
-eval "$(awk '/^env_file_value\(\) \{$/{f=1} f{print} f && $0=="}"{exit}' "$SCRIPT_UNDER_TEST")"
 setup_sandbox
 printf 'APP_SECRET="abc\x27def"\r\nJWT_AUTH_SECRET=\x27q"x\x27\r\nWEBHOOK_SECRET_HEADER=plain\r\nODD="half\n' > "$SANDBOX/.env"
 it "env value: CR removed and matching double quotes stripped, inner quote kept"
@@ -496,6 +513,37 @@ it "env value: an unmatched quote is left alone"
 assert_eq "$(env_file_value "$SANDBOX/.env" ODD)" '"half'
 it "env value: a missing key is empty"
 assert_eq "$(env_file_value "$SANDBOX/.env" NOPE)" ""
+printf '%s\n' "POSTGRES_USER: 'bot\\'s account'" > "$SANDBOX/.env"
+it "env value: Compose colon delimiter and escaped single quote"
+assert_eq "$(env_file_value "$SANDBOX/.env" POSTGRES_USER)" "bot's account"
+printf '%s\n' "POSTGRES_USER='bot\\'s account'" > "$SANDBOX/.env"
+it "env value: escaped single quote in an assignment"
+assert_eq "$(env_file_value "$SANDBOX/.env" POSTGRES_USER)" "bot's account"
+printf 'POSTGRES_USER=old\r\n export POSTGRES_USER = "db user" # role\r\nPOSTGRES_PASSWORD="p # = ss" # secret\r\nPOSTGRES_DB=app#1 # database\r\n' > "$SANDBOX/.env"
+pg_user='' pg_pass='' pg_db=''
+restore_read_pg_creds "$SANDBOX/.env"
+it "CLI restore reads quoted credentials, comments, equals, CRLF and duplicate keys"
+assert_eq "$pg_user|$pg_pass|$pg_db" "db user|p # = ss|app#1"
+
+eval "$(awk '
+    /^schedule_create_backup_script\(\) \{$/ { inside=1 }
+    inside { print }
+    /^BACKUP_SCRIPT_EOF$/ { trailer=1 }
+    trailer && /^}$/ { exit }
+' "$SCRIPT_UNDER_TEST")"
+validate_and_fix_backup_config() { :; }
+BACKUP_CONFIG_FILE="$SANDBOX/backup-config.json"
+BACKUP_SCRIPT_FILE="$SANDBOX/backup.sh"
+BACKUP_SCRIPT_VERSION="1.7.99"
+schedule_create_backup_script >/dev/null
+it "generated scheduled backup uses the version selected by its caller"
+assert_contains "$(head -10 "$BACKUP_SCRIPT_FILE")" 'BACKUP_SCRIPT_VERSION="1.7.99"'
+it "generated scheduled backup includes a working credential parser"
+OUT=$(bash -n "$BACKUP_SCRIPT_FILE" && bash -c '
+    eval "$(sed "/^umask 077/,$ d" "$1")"
+    env_file_value "$2" POSTGRES_PASSWORD
+' _ "$BACKUP_SCRIPT_FILE" "$SANDBOX/.env")
+assert_eq "$OUT" "p # = ss"
 teardown_sandbox
 it "install reuses secrets through env_file_value (no blanket quote stripping)"
 if [ "$(grep -c 'env_file_value "$ENV_FILE" \(APP_SECRET\|JWT_AUTH_SECRET\|WEBHOOK_SECRET_HEADER\)' "$SCRIPT_UNDER_TEST")" = 3 ]; then pass; else fail "secret reuse not via env_file_value"; fi
