@@ -57,26 +57,57 @@ case $backup_choice in
     *) BACKUP_ENTIRE_FOLDER="false" ;;
 esac
 
-read_env_var() {
-    local var_name="$1"
-    local file="$2"
-    local value
-    # Читаем значение и обрабатываем случаи с пробелами и кавычками
-    value=$(grep "^$var_name=" "$file" | cut -d '=' -f 2- | head -n 1)
-    # Убираем возможные комментарии в конце строки
-    value=$(echo "$value" | sed 's/[[:space:]]*#.*$//')
-    echo "$value"
+# Read a literal .env assignment without evaluating the file as shell code.
+env_file_value() {
+    local file="$1" key="$2" value="" line result="" rest found=false slash='\'
+    local assignment='^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*=[[:blank:]]*(.*)$'
+    local single="^'(([^'\\\\]|\\\\.)*)'[[:blank:]]*(#.*)?$"
+    local double='^"(([^"\\]|\\.)*)"[[:blank:]]*(#.*)?$'
+    local escape='^([^\\]*)\\(.)(.*)$'
+
+    if [ -f "$file" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%$'\r'}
+            if [[ "$line" =~ $assignment ]] && [ "${BASH_REMATCH[2]}" = "$key" ]; then
+                value=${BASH_REMATCH[3]}
+                found=true
+            fi
+        done < "$file"
+    fi
+
+    if [ "$found" = false ]; then
+        printf '%s' "${3-}"
+        return 0
+    fi
+    if [[ "$value" =~ $single ]]; then
+        value=${BASH_REMATCH[1]}
+        value=${value//\\\'/\'}
+    elif [[ "$value" =~ $double ]]; then
+        rest=${BASH_REMATCH[1]}
+        while [[ "$rest" =~ $escape ]]; do
+            result+=${BASH_REMATCH[1]}
+            case "${BASH_REMATCH[2]}" in
+                n) result+=$'\n' ;;
+                r) result+=$'\r' ;;
+                t) result+=$'\t' ;;
+                '"'|'\') result+=${BASH_REMATCH[2]} ;;
+                *) result+="$slash${BASH_REMATCH[2]}" ;;
+            esac
+            rest=${BASH_REMATCH[3]}
+        done
+        value=$result$rest
+    elif [[ "$value" != \"* && "$value" != \'* ]]; then
+        value=${value%%[[:blank:]]#*}
+        value=${value%"${value##*[![:blank:]]}"}
+    fi
+    printf '%s' "$value"
 }
 
 if [ -f "$COMPOSE_PATH/.env" ]; then
     echo -e "${GREEN}✔ .env file found at $COMPOSE_PATH. Using it for DB connection.${NC}"
-    USE_ENV=true
-    POSTGRES_USER=$(read_env_var "POSTGRES_USER" "$COMPOSE_PATH/.env")
-    POSTGRES_PASSWORD=$(read_env_var "POSTGRES_PASSWORD" "$COMPOSE_PATH/.env")
-    POSTGRES_DB=$(read_env_var "POSTGRES_DB" "$COMPOSE_PATH/.env")
-    POSTGRES_USER=$(echo "$POSTGRES_USER" | sed 's/^"//;s/"$//')
-    POSTGRES_PASSWORD=$(echo "$POSTGRES_PASSWORD" | sed 's/^"//;s/"$//')
-    POSTGRES_DB=$(echo "$POSTGRES_DB" | sed 's/^"//;s/"$//')
+    POSTGRES_USER=$(env_file_value "$COMPOSE_PATH/.env" POSTGRES_USER)
+    POSTGRES_PASSWORD=$(env_file_value "$COMPOSE_PATH/.env" POSTGRES_PASSWORD)
+    POSTGRES_DB=$(env_file_value "$COMPOSE_PATH/.env" POSTGRES_DB)
     
     # Проверяем что все необходимые переменные заданы
     if [ -z "$POSTGRES_USER" ]; then
@@ -96,7 +127,6 @@ if [ -f "$COMPOSE_PATH/.env" ]; then
 else
     echo -e "${YELLOW}⚠ .env file not found at $COMPOSE_PATH.${NC}"
     echo -e "${BLUE}You’ll need to enter DB connection details manually.${NC}"
-    USE_ENV=false
     prompt_input "${YELLOW}Enter POSTGRES_USER${NC}" POSTGRES_USER "postgres"
     prompt_input "${YELLOW}Enter POSTGRES_PASSWORD${NC}" POSTGRES_PASSWORD ""
     prompt_input "${YELLOW}Enter POSTGRES_DB${NC}" POSTGRES_DB "postgres"
@@ -124,9 +154,9 @@ BACKUP_SCRIPT="$COMPOSE_PATH/backup.sh"
 # Читаем прокси из .env панели (если задан и раскомментирован)
 TELEGRAM_BOT_PROXY=""
 if [ -f "$COMPOSE_PATH/.env" ]; then
-    TELEGRAM_BOT_PROXY=$(grep "^TELEGRAM_BOT_PROXY=" "$COMPOSE_PATH/.env" | cut -d'=' -f2- | sed 's/^"//;s/"$//')
+    TELEGRAM_BOT_PROXY=$(env_file_value "$COMPOSE_PATH/.env" TELEGRAM_BOT_PROXY)
     if [ -n "$TELEGRAM_BOT_PROXY" ] && [ "$TELEGRAM_BOT_PROXY" != "change_me" ]; then
-        echo -e "${GREEN}✔ Found Telegram proxy in .env: $TELEGRAM_BOT_PROXY${NC}"
+        echo -e "${GREEN}✔ Found Telegram proxy in .env${NC}"
     else
         TELEGRAM_BOT_PROXY=""
     fi
@@ -181,7 +211,7 @@ keep_local_copy() {
 }
 
 export PGPASSWORD="$POSTGRES_PASSWORD"
-if ! docker exec "$DB_CONTAINER" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$BACKUP_DIR/db_backup.sql"; then
+if ! docker exec -e PGPASSWORD "$DB_CONTAINER" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$BACKUP_DIR/db_backup.sql"; then
     echo "Error: Failed to create database backup"
     unset PGPASSWORD
     exit 1
