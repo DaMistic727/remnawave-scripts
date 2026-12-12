@@ -243,7 +243,7 @@ send_telegram() {
     local topic_args=()
     [ -n "$TELEGRAM_TOPIC_ID" ] && topic_args=(--form-string "message_thread_id=$TELEGRAM_TOPIC_ID")
     rm -f "$RESPONSE_FILE"
-    curl_config | curl -s -K - \
+    curl_config | curl -s --connect-timeout 20 --max-time 600 -K - \
         --form-string "chat_id=$TELEGRAM_CHAT_ID" \
         "${topic_args[@]}" \
         -F "document=@$file" \
