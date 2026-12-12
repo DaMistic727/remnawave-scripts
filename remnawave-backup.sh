@@ -193,6 +193,18 @@ BACKUP_DATE="$(date '+%Y-%m-%d %H:%M:%S UTC')"
 # Archives that could not be delivered stay here instead of being deleted
 LOCAL_KEEP_DIR="$COMPOSE_PATH/backups"
 
+# Use the same lock as the panel's scheduled backup for this installation.
+if ! command -v flock >/dev/null 2>&1; then
+    echo "Error: flock (util-linux) is required to prevent overlapping backups"
+    exit 1
+fi
+mkdir -p "$LOCAL_KEEP_DIR" || exit 1
+exec 9>>"$LOCAL_KEEP_DIR/.backup.lock" || exit 1
+if ! flock -n 9; then
+    echo "Error: another backup is running for $COMPOSE_PATH"
+    exit 1
+fi
+
 # Private per-run work dir, removed on any exit (no dumps or .env left in /tmp)
 WORK_DIR=$(mktemp -d "/tmp/remnawave_backup.XXXXXX") || { echo "Error: Could not create temp dir"; exit 1; }
 trap 'rm -rf "$WORK_DIR"' EXIT
