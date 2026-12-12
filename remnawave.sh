@@ -4210,9 +4210,11 @@ restore_telegram_bots() {
         # Только останавливаем: `down -v` / `rm -f` удаляли контейнер и volume БД,
         # после чего импорт дампа всегда пропускался
         echo -e "\033[38;5;244m   Stopping bot containers...\033[0m"
-        docker stop "$bot_name" >/dev/null 2>&1 || true
-        if [ "$has_db_container" = true ]; then
-            docker stop "$bot_db_container" >/dev/null 2>&1 || true
+        if ! docker stop "$bot_name" >/dev/null 2>&1 ||
+           { [ "$has_db_container" = true ] && ! docker stop "$bot_db_container" >/dev/null 2>&1; }; then
+            echo -e "\033[1;31m   ❌ Could not stop containers for $bot_name\033[0m"
+            failed_count=$((failed_count + 1))
+            continue
         fi
 
         # Восстанавливаем volumes если есть (содержимое заменяется внутри
@@ -5406,9 +5408,11 @@ if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
 
         # Только останавливаем: `down -v` / `rm -f` удаляли контейнер и volume БД
         echo "  Stopping bot containers..."
-        docker stop "$bot_name" >/dev/null 2>&1 || true
-        if [ "$has_db_container" = "true" ]; then
-            docker stop "$bot_db_container" >/dev/null 2>&1 || true
+        if ! docker stop "$bot_name" >/dev/null 2>&1 ||
+           { [ "$has_db_container" = true ] && ! docker stop "$bot_db_container" >/dev/null 2>&1; }; then
+            echo "  ❌ Could not stop containers for $bot_name"
+            bot_database_failed=true
+            continue
         fi
 
         # Восстанавливаем volumes если есть

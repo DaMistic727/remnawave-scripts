@@ -49,6 +49,7 @@ if [ "$1" = "compose" ]; then
     esac
 fi
 case "$1" in
+    stop) exit "${STUB_BOT_STOP_FAIL:-0}" ;;
     inspect)
         case "$*" in
             *Health.Status*) echo "healthy" ;;
@@ -406,6 +407,13 @@ OUT=$(printf 'y\n' | STUB_BOT_SQL_FAIL=1 restore_telegram_bots "$BOTS" remnawave
 RC=$?
 it "bot restore reports a SQL error and leaves the bot stopped"
 if [ "$RC" -eq 1 ] && ! grep -Eq '\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+
+: > "$DOCKER_LOG"
+OUT=$(printf 'y\n' | STUB_BOT_STOP_FAIL=1 restore_telegram_bots "$BOTS" remnawave 2>&1)
+RC=$?
+it "bot restore stops before volumes and SQL if a container cannot be stopped"
+if [ "$RC" -eq 1 ] && ! grep -Eq '\] (start|run|exec .*psql)' "$DOCKER_LOG"; then pass
 else fail "rc=$RC" "$OUT"; fi
 
 : > "$DOCKER_LOG"
