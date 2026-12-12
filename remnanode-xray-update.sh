@@ -442,9 +442,12 @@ stage_and_swap_xray() {
             colorized_echo red "❌ $zip_name.dgst was downloaded but contains no SHA2-256 checksum; not installing."
             return 1
         fi
-    elif [ "$digest_status" != "404" ]; then
-        colorized_echo red "❌ Could not download $zip_name.dgst (HTTP ${digest_status:-unknown}); the current Xray is kept."
-        return 1
+    else
+        local digest_rc=$?
+        if [ "$digest_rc" -ne 22 ] || [ "$digest_status" != "404" ]; then
+            colorized_echo red "❌ Could not download $zip_name.dgst (curl $digest_rc, HTTP ${digest_status:-unknown}); the current Xray is kept."
+            return 1
+        fi
     fi
     if [ -n "$expected" ]; then
         actual=$(file_sha256 "$zip" | tr 'A-F' 'a-f')
