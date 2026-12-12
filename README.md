@@ -283,7 +283,7 @@ bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/remnawave
 remnawave restore --file backup.tar.gz
 ```
 
-If automation fails — manual DB restore:
+If re-importing the safety dump fails during a restore rollback, panel services stay stopped. To import the dump manually:
 
 ```bash
 sudo remnawave down
