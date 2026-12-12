@@ -150,58 +150,152 @@ if ! docker compose version >/dev/null 2>&1; then
     exit 1
 fi
 
-# On any exit: drop the extracted dump from the compose dir (remnawave-backup.sh
-# would otherwise pack this stale copy into later "entire folder" backups) and
-# start the services that were stopped for the import again, unless the database
-# was left half-restored.
-DUMP_EXTRACTED=false
+# Keep the dump and previous copies outside the live tree. Apply only files
+# present in the archive, so local files omitted from a backup stay in place.
+RESTORE_PATH=$(cd "$RESTORE_PATH" && pwd -P) || exit 1
+[ "$RESTORE_PATH" != / ] || exit 1
+RESTORE_WORK=$(mktemp -d "${RESTORE_PATH%/}.restore.XXXXXX") || exit 1
+RESTORE_STAGE="$RESTORE_WORK/archive"
+RESTORE_JOURNAL="$RESTORE_WORK/previous"
+APPLIED_FILES=()
+SAVED_FILES=()
 SERVICES_STOPPED=false
-DB_CONSISTENT=true
-restore_cleanup() {
-    local rc=$?
-    if [ "$DUMP_EXTRACTED" = true ]; then
-        rm -f "$RESTORE_PATH/db_backup.sql" "$RESTORE_PATH/db_backup.sql.gz"
-    fi
-    if [ "$rc" -ne 0 ] && [ "$SERVICES_STOPPED" = true ]; then
-        if [ "$DB_CONSISTENT" = true ]; then
-            echo -e "${BLUE}Starting the services that were stopped for the restore...${NC}"
-            (cd "$RESTORE_PATH" && docker compose up -d) || \
-                echo -e "${YELLOW}⚠ Could not start them: cd $RESTORE_PATH && docker compose up -d${NC}"
+DB_CHANGED=false
+NEW_PROJECT_STARTED=false
+APP_START_ATTEMPTED=false
+
+apply_restore_files() {
+    local source="$1" rel destination item
+    for item in "$source"/* "$source"/.[!.]* "$source"/..?*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        rel=${item#"$RESTORE_STAGE"/}
+        destination="$RESTORE_PATH/$rel"
+        if [ -d "$item" ] && [ ! -L "$item" ] && [ -d "$destination" ] && [ ! -L "$destination" ]; then
+            apply_restore_files "$item" || return 1
+            continue
+        fi
+        if [ -e "$destination" ] || [ -L "$destination" ]; then
+            mkdir -p -- "$(dirname "$RESTORE_JOURNAL/$rel")" || return 1
+            mv -- "$destination" "$RESTORE_JOURNAL/$rel" || return 1
+            SAVED_FILES+=("$rel")
+        fi
+        mv -- "$item" "$destination" || return 1
+        APPLIED_FILES+=("$rel")
+    done
+    return 0
+}
+
+revert_restore_files() {
+    local i failed=0
+    for ((i=${#APPLIED_FILES[@]}-1; i>=0; i--)); do
+        rm -rf -- "${RESTORE_PATH:?}/${APPLIED_FILES[i]:?}" || failed=1
+    done
+    for ((i=${#SAVED_FILES[@]}-1; i>=0; i--)); do
+        if [ -e "$RESTORE_PATH/${SAVED_FILES[i]}" ] || [ -L "$RESTORE_PATH/${SAVED_FILES[i]}" ]; then
+            failed=1
         else
-            echo -e "${YELLOW}⚠ Panel services left stopped: the database is not in a usable state${NC}"
+            mv -- "$RESTORE_JOURNAL/${SAVED_FILES[i]}" "$RESTORE_PATH/${SAVED_FILES[i]}" || failed=1
+        fi
+    done
+    return "$failed"
+}
+
+stop_panel_services() {
+    local services
+    if services=$(docker compose config --services 2>/dev/null); then
+        services=$(printf '%s\n' "$services" | grep -vx remnawave-db)
+        if [ -n "$services" ]; then
+            # shellcheck disable=SC2086
+            docker compose stop $services || return 1
+        fi
+    else
+        docker compose stop || return 1
+    fi
+}
+
+rollback_database() {
+    if [ "$APP_START_ATTEMPTED" = true ]; then
+        # Compose may have started some services before returning failure.
+        stop_panel_services && docker compose up -d remnawave-db || return 1
+    fi
+    echo -e "${BLUE}Putting the previous database back from $SAFETY_DUMP...${NC}"
+    docker exec -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+        -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null &&
+        docker exec -i -e PGPASSWORD remnawave-db psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            --set ON_ERROR_STOP=on < "$SAFETY_DUMP" >/dev/null
+}
+
+restore_cleanup() {
+    local rc=$? safe_to_restart=true
+    if [ "$rc" -ne 0 ]; then
+        if [ "$DB_CHANGED" = true ]; then
+            if (cd "$RESTORE_PATH" && rollback_database); then
+                echo -e "${YELLOW}⚠ Previous database restored${NC}"
+            else
+                echo -e "${RED}✖ Database rollback failed; import $SAFETY_DUMP manually${NC}"
+                safe_to_restart=false
+            fi
+        fi
+        if [ "$mode" = 1 ]; then
+            if [ "$NEW_PROJECT_STARTED" = true ]; then
+                (cd "$RESTORE_PATH" && docker compose down) || safe_to_restart=false
+            fi
+            if ! revert_restore_files; then
+                echo -e "${RED}✖ Could not revert all files; previous copies are in $RESTORE_JOURNAL${NC}"
+                return "$rc"
+            fi
+        fi
+        if [ "$safe_to_restart" = true ] && [ "$SERVICES_STOPPED" = true ]; then
+            echo -e "${BLUE}Starting the services that were stopped for the restore...${NC}"
+            (cd "$RESTORE_PATH" && docker compose up -d) ||
+                echo -e "${YELLOW}⚠ Could not start them: cd $RESTORE_PATH && docker compose up -d${NC}"
+        elif [ "$safe_to_restart" = false ]; then
+            echo -e "${YELLOW}⚠ Panel services left stopped; check the rollback errors above${NC}"
         fi
     fi
+    rm -rf -- "$RESTORE_WORK"
     return "$rc"
 }
 trap restore_cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
+mkdir -p "$RESTORE_STAGE" || exit 1
 if [ "$mode" = "1" ]; then
-    echo -e "${BLUE}Extracting backup archive to $RESTORE_PATH...${NC}"
-    DUMP_EXTRACTED=true
-    tar -xzvf "$BACKUP_ARCHIVE" -C "$RESTORE_PATH"
-    if [ $? -ne 0 ]; then
-        echo -e "${RED}✖ Error: Failed to extract archive${NC}"
+    tar -xzf "$BACKUP_ARCHIVE" -C "$RESTORE_STAGE" || exit 1
+else
+    tar -xzf "$BACKUP_ARCHIVE" -C "$RESTORE_STAGE" "$DB_MEMBER" || exit 1
+fi
+
+if [[ "$DB_MEMBER" = *.gz ]]; then
+    gunzip -c "$RESTORE_STAGE/$DB_MEMBER" > "$RESTORE_WORK/database.sql" || exit 1
+    rm -f -- "$RESTORE_STAGE/$DB_MEMBER" || exit 1
+else
+    mv -- "$RESTORE_STAGE/$DB_MEMBER" "$RESTORE_WORK/database.sql" || exit 1
+fi
+if [ ! -s "$RESTORE_WORK/database.sql" ]; then
+    echo -e "${RED}✖ The database dump is empty${NC}"
+    exit 1
+fi
+rm -f -- "$RESTORE_STAGE/db_backup.sql" "$RESTORE_STAGE/db_backup.sql.gz" || exit 1
+
+cd "$RESTORE_PATH" || exit 1
+if [ "$mode" = "1" ]; then
+    if [ -f docker-compose.yml ]; then
+        running=$(docker compose ps -q) || exit 1
+        if [ -n "$running" ]; then
+            SERVICES_STOPPED=true
+            docker compose stop || exit 1
+        fi
+    fi
+    apply_restore_files "$RESTORE_STAGE" || exit 1
+    if ! docker compose config --quiet; then
+        echo -e "${RED}✖ Error: Restored Compose configuration is invalid${NC}"
         exit 1
     fi
 fi
 
 if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
-    cd "$RESTORE_PATH" || { echo -e "${RED}✖ Error: Could not change to $RESTORE_PATH${NC}"; exit 1; }
-    if [ "$mode" = "2" ]; then
-        DB_TMP=$(mktemp -d) || exit 1
-        if ! tar -xzf "$BACKUP_ARCHIVE" -C "$DB_TMP" "$DB_MEMBER"; then
-            rm -rf "$DB_TMP"
-            echo -e "${RED}✖ Error: Failed to extract db_backup.sql from archive${NC}"
-            exit 1
-        fi
-        DUMP_EXTRACTED=true
-        mv -f "$DB_TMP/$DB_MEMBER" "$RESTORE_PATH/$(basename "$DB_MEMBER")"
-        rm -rf "$DB_TMP"
-    fi
-    if [ -f "$RESTORE_PATH/db_backup.sql.gz" ]; then
-        gunzip -f "$RESTORE_PATH/db_backup.sql.gz" || { echo -e "${RED}✖ Error: Failed to decompress db_backup.sql.gz${NC}"; exit 1; }
-    fi
-
     if [ -f "$RESTORE_PATH/.env" ]; then
         echo -e "${GREEN}✔ Found .env file, loading database credentials...${NC}"
         POSTGRES_USER=$(env_file_value "$RESTORE_PATH/.env" POSTGRES_USER "${POSTGRES_USER:-}")
@@ -219,28 +313,16 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
     fi
     export PGPASSWORD="$POSTGRES_PASSWORD"
 
-    # Nothing but the database may run while the schema is dropped and
-    # re-imported: the panel would write into (or migrate) a half-empty DB
-    if docker compose ps -q 2>/dev/null | grep -q .; then
-        echo -e "${BLUE}Stopping panel services (the database stays up)...${NC}"
-        SERVICES_STOPPED=true
-        STOP_RC=0
-        if APP_SERVICES=$(docker compose config --services 2>/dev/null); then
-            APP_SERVICES=$(printf '%s\n' "$APP_SERVICES" | grep -vx 'remnawave-db')
-            if [ -n "$APP_SERVICES" ]; then
-                # shellcheck disable=SC2086
-                docker compose stop $APP_SERVICES || STOP_RC=$?
-            fi
-        else
-            docker compose stop || STOP_RC=$?
-        fi
-        if [ "$STOP_RC" -ne 0 ]; then
-            echo -e "${RED}✖ Error: Failed to stop the panel services${NC}"
-            exit 1
+    if [ "$mode" = "2" ]; then
+        running=$(docker compose ps -q) || exit 1
+        if [ -n "$running" ]; then
+            SERVICES_STOPPED=true
+            stop_panel_services || exit 1
         fi
     fi
 
     echo -e "${BLUE}Starting database container...${NC}"
+    NEW_PROJECT_STARTED=true
     docker compose up -d remnawave-db
     if [ $? -ne 0 ]; then
         echo -e "${RED}✖ Error: Failed to start remnawave-db${NC}"
@@ -261,56 +343,35 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
         exit 1
     fi
 
-    if [ -f "$RESTORE_PATH/db_backup.sql" ]; then
-        # Safety dump of the current data before anything is dropped
-        SAFETY_DUMP="${RESTORE_PATH%/}_pre_restore_$(date +%Y%m%d_%H%M%S).sql"
-        echo -e "${BLUE}Saving current database to $SAFETY_DUMP...${NC}"
-        if ! ( umask 077; docker exec -e PGPASSWORD remnawave-db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$SAFETY_DUMP" ) || [ ! -s "$SAFETY_DUMP" ]; then
-            rm -f "$SAFETY_DUMP"
-            echo -e "${RED}✖ Error: Could not dump the current database, nothing was changed${NC}"
-            exit 1
-        fi
-        echo -e "${GREEN}✔ Current database saved: $SAFETY_DUMP${NC}"
-
-        echo -e "${BLUE}Dropping existing schema in database '$POSTGRES_DB'...${NC}"
-        DB_CONSISTENT=false
-        docker exec -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-        if [ $? -ne 0 ]; then
-            echo -e "${RED}✖ Error: Failed to drop schema${NC}"
-            DB_CONSISTENT=true  # a single -c is one transaction: nothing was dropped
-            docker compose logs remnawave-db
-            exit 1
-        fi
-
-        echo -e "${BLUE}Restoring database dump...${NC}"
-        docker exec -i -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --set ON_ERROR_STOP=on < "$RESTORE_PATH/db_backup.sql"
-        if [ $? -ne 0 ]; then
-            echo -e "${RED}✖ Error: Failed to restore database${NC}"
-            docker compose logs remnawave-db
-            echo -e "${BLUE}Putting the previous database back from $SAFETY_DUMP...${NC}"
-            if docker exec -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null \
-                && docker exec -i -e PGPASSWORD remnawave-db psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" --set ON_ERROR_STOP=on < "$SAFETY_DUMP" >/dev/null; then
-                echo -e "${YELLOW}⚠ Previous database restored${NC}"
-                DB_CONSISTENT=true
-            else
-                echo -e "${RED}✖ Could not put the previous database back; import $SAFETY_DUMP manually${NC}"
-            fi
-            exit 1
-        fi
-        echo -e "${GREEN}✔ Database restored successfully${NC}"
-        DB_CONSISTENT=true
-
-        echo -e "${BLUE}Stopping database container...${NC}"
-        docker compose down
-        if [ $? -ne 0 ]; then
-            echo -e "${RED}✖ Error: Failed to stop containers${NC}"
-            exit 1
-        fi
-    else
-        echo -e "${RED}✖ Error: db_backup.sql was not extracted to $RESTORE_PATH${NC}"
+    # Save the current database before changing its schema.
+    SAFETY_DIR=$(mktemp -d "${RESTORE_PATH%/}_pre_restore_$(date +%Y%m%d_%H%M%S).XXXXXX") || exit 1
+    SAFETY_DUMP="$SAFETY_DIR/database.sql"
+    echo -e "${BLUE}Saving current database to $SAFETY_DUMP...${NC}"
+    if ! docker exec -e PGPASSWORD remnawave-db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$SAFETY_DUMP" ||
+       [ ! -s "$SAFETY_DUMP" ]; then
+        rm -f -- "$SAFETY_DUMP"
+        rmdir -- "$SAFETY_DIR"
+        echo -e "${RED}✖ Could not dump the current database${NC}"
         exit 1
     fi
 
+    echo -e "${BLUE}Dropping existing schema in database '$POSTGRES_DB'...${NC}"
+    if ! docker exec -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"; then
+        echo -e "${RED}✖ Error: Failed to drop schema${NC}"
+        exit 1
+    fi
+    DB_CHANGED=true
+
+    echo -e "${BLUE}Restoring database dump...${NC}"
+    if ! docker exec -i -e PGPASSWORD remnawave-db psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            --set ON_ERROR_STOP=on < "$RESTORE_WORK/database.sql"; then
+        echo -e "${RED}✖ Error: Failed to restore database${NC}"
+        docker compose logs remnawave-db
+        exit 1
+    fi
+
+    APP_START_ATTEMPTED=true
     echo -e "${BLUE}Starting all containers (migrations will be applied automatically if needed)...${NC}"
     docker compose up -d
     if [ $? -ne 0 ]; then

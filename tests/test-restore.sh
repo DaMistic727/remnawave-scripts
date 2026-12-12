@@ -46,11 +46,19 @@ if [ "$1" = "compose" ]; then
             exit 0 ;;
         down|stop)
             [ "${STUB_DOWN_FAIL:-0}" != "1" ] || exit 1
+            if [ "$1" = down ] && grep -q '^invalid compose$' docker-compose.yml; then exit 1; fi
             rm -f "$SANDBOX/running"; exit 0 ;;
         up)
+            if grep -q '^invalid compose$' docker-compose.yml; then exit 1; fi
+            if [ "$*" = "up -d" ] && [ "${STUB_FAIL_START_ONCE:-0}" = "1" ] && [ ! -e "$SANDBOX/start-failed" ]; then
+                touch "$SANDBOX/start-failed"
+                exit 1
+            fi
             if [ "$*" = "up -d" ] && [ "${STUB_RESTART_FAIL:-0}" = "1" ]; then exit 1; fi
             touch "$SANDBOX/running"; exit 0 ;;
-        config) exit 1 ;;
+        config)
+            [ "$2" = "--quiet" ] && ! grep -q '^invalid compose$' docker-compose.yml
+            exit $? ;;
         *) exit 0 ;;
     esac
 fi
@@ -475,10 +483,12 @@ else fail "rc=$RC" "$OUT"; fi
 printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/sleep"
 chmod +x "$SANDBOX/bin/sleep"
 bot_section=$(awk '/^# Восстановление Telegram ботов \(если есть\)/{inside=1} /^RESTORE_SCRIPT_EOF$/{inside=0} inside' "$SCRIPT_UNDER_TEST")
+printf 'CREATE TABLE orders (id int);\n' | gzip > "$BOTS/telegram-bots/remnawave-telegram-shop/bot-database.sql.gz"
 OUT=$(printf 'y\n' | SCRIPT_DIR="$BOTS" STUB_PG_NOT_READY=1 bash -e -c "$bot_section" 2>&1)
 RC=$?
 it "generated restore-volume.sh skips bot import and startup after PostgreSQL readiness times out"
-if [ "$RC" -eq 1 ] && ! grep -Eq 'psql|\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+if [ "$RC" -eq 1 ] && grep -q 'pg_isready' "$DOCKER_LOG" &&
+   ! grep -Eq 'psql|\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
 else fail "rc=$RC" "$OUT"; fi
 
 : > "$DOCKER_LOG"
@@ -573,6 +583,36 @@ setup_restore_sh_case
 run_restore_sh 1
 it "restore.sh (full) succeeds and leaves no db_backup.sql in the compose dir"
 if [ "$RC" -eq 0 ] && [ ! -e "$TARGET/db_backup.sql" ]; then pass; else fail "rc=$RC" "$(ls -A "$TARGET")"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'original env\n' > "$TARGET/.env.original"
+cp "$TARGET/.env.original" "$TARGET/.env"
+printf 'new file\n' > "$SANDBOX/rb/new.conf"
+"$REAL_TAR" -czf "$SANDBOX/incoming/rb.tar.gz" -C "$SANDBOX/rb" .
+STUB_IMPORT_FAIL=1 run_restore_sh 1
+it "restore.sh rolls back overwritten and added configuration after a failed full import"
+if [ "$RC" -ne 0 ] && cmp -s "$TARGET/.env.original" "$TARGET/.env" && [ ! -e "$TARGET/new.conf" ]; then pass
+else fail "full restore left changed configuration" "$OUT"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'original env\n' > "$TARGET/.env.original"
+cp "$TARGET/.env.original" "$TARGET/.env"
+STUB_FAIL_START_ONCE=1 run_restore_sh 1
+it "restore.sh restores configuration and the safety dump after startup fails following import"
+if [ "$RC" -ne 0 ] && cmp -s "$TARGET/.env.original" "$TARGET/.env" && [[ "$OUT" == *"Previous database restored"* ]] && [ -f "$SANDBOX/running" ]; then pass
+else fail "startup failure failed to roll back" "$OUT"; fi
+teardown_sandbox
+
+setup_restore_sh_case
+printf 'invalid compose\n' > "$SANDBOX/rb/docker-compose.yml"
+"$REAL_TAR" -czf "$SANDBOX/incoming/rb.tar.gz" -C "$SANDBOX/rb" .
+run_restore_sh 1
+it "restore.sh restarts the previous project when the restored Compose file is invalid"
+if [ "$RC" -ne 0 ] && grep -q '^services:$' "$TARGET/docker-compose.yml" &&
+   [ -f "$SANDBOX/running" ] && ! grep -Eq 'compose up -d remnawave-db|pg_dump' "$DOCKER_LOG"; then pass
+else fail "invalid configuration affected the previous deployment" "$OUT"; fi
 teardown_sandbox
 
 setup_restore_sh_case
