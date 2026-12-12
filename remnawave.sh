@@ -4047,7 +4047,7 @@ rollback_from_safety_backup() {
     else
         (
             cd "$target_dir" || exit 1
-            docker compose down >/dev/null 2>&1 || true
+            docker compose down >/dev/null 2>&1 || exit 1
 
             # The failed restore may have recreated the volume for another
             # PostgreSQL major; the dump is the source of truth now
@@ -4063,7 +4063,7 @@ rollback_from_safety_backup() {
             docker exec -e PGPASSWORD="$pg_pass" "$db_container" \
                 psql -U "$pg_user" -d "$pg_db" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null 2>&1 || exit 1
             docker exec -i -e PGPASSWORD="$pg_pass" "$db_container" \
-                psql -U "$pg_user" -d "$pg_db" < "$dump" >/dev/null 2>&1 || exit 1
+                psql -X -U "$pg_user" -d "$pg_db" --set ON_ERROR_STOP=on < "$dump" >/dev/null 2>&1 || exit 1
         ) || rc=1
 
         if [ "$rc" -eq 0 ]; then
@@ -4076,10 +4076,14 @@ rollback_from_safety_backup() {
         fi
     fi
 
-    if [ "$start_services" = true ]; then
+    if [ "$rc" -ne 0 ]; then
+        echo -e "\033[1;33m⚠️  Panel services left stopped because rollback did not finish\033[0m"
+    elif [ "$start_services" = true ]; then
         echo -e "\033[38;5;244m   Starting services...\033[0m"
-        (cd "$target_dir" && docker compose up -d) >/dev/null 2>&1 || \
+        if ! (cd "$target_dir" && docker compose up -d) >/dev/null 2>&1; then
             echo -e "\033[1;33m⚠️  Failed to start services, check: cd $target_dir && docker compose up -d\033[0m"
+            rc=1
+        fi
     else
         (cd "$target_dir" && docker compose down) >/dev/null 2>&1 || true
     fi
