@@ -58,7 +58,7 @@ case "$1" in
     stop) exit "${STUB_BOT_STOP_FAIL:-0}" ;;
     inspect)
         case "$*" in
-            *Health.Status*) echo "${STUB_DB_HEALTH:-healthy}" ;;
+            *Health.Status*) echo "${STUB_DB_HEALTH-healthy}" ;;
             *"{{.Name}}"*) echo "/remnawave-db" ;;
         esac
         exit 0 ;;
@@ -487,6 +487,12 @@ OUT=$(DB_CONTAINER=remnawave-db APP_DIR="$TARGET" STUB_DB_HEALTH=starting bash -
 RC=$?
 it "generated restore-volume.sh leaves the panel stopped after its database healthcheck times out"
 if [ "$RC" -eq 1 ] && ! grep -Eq 'compose up -d$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+: > "$DOCKER_LOG"
+OUT=$(DB_CONTAINER=remnawave-db APP_DIR="$TARGET" STUB_DB_HEALTH='' bash -e -c "$panel_section" 2>&1)
+RC=$?
+it "generated restore-volume.sh accepts a ready PostgreSQL without a Compose healthcheck"
+if [ "$RC" -eq 0 ] && grep -q 'pg_isready' "$DOCKER_LOG" && grep -Eq 'compose up -d$' "$DOCKER_LOG"; then pass
 else fail "rc=$RC" "$OUT"; fi
 teardown_sandbox
 

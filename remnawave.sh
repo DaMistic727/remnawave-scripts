@@ -5339,16 +5339,22 @@ echo "Waiting for database to be ready (checking healthcheck)..."
 wait_for_db_health() {
     local container_name="$1"
     local max_wait="${2:-60}"
-    local wait_count=0
+    local wait_count=0 health
 
-    until [ "$(docker inspect --format='{{.State.Health.Status}}' "$container_name" 2>/dev/null)" == "healthy" ]; do
+    while [ "$wait_count" -le "$max_wait" ]; do
+        if health=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container_name" 2>/dev/null); then
+            case "$health" in
+                healthy) return 0 ;;
+                ""|"<no value>")
+                    docker exec "$container_name" pg_isready -t 1 >/dev/null 2>&1 && return 0
+                    ;;
+            esac
+        fi
+        [ "$wait_count" -lt "$max_wait" ] || break
         sleep 2
         wait_count=$((wait_count + 1))
-        if [ $wait_count -gt $max_wait ]; then
-            return 1
-        fi
     done
-    return 0
+    return 1
 }
 
 if wait_for_db_health "$DB_CONTAINER" 30; then
