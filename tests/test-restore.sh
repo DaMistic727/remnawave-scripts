@@ -440,6 +440,16 @@ it "restore.sh (full) succeeds and leaves no db_backup.sql in the compose dir"
 if [ "$RC" -eq 0 ] && [ ! -e "$TARGET/db_backup.sql" ]; then pass; else fail "rc=$RC" "$(ls -A "$TARGET")"; fi
 teardown_sandbox
 
+setup_restore_sh_case
+printf 'original configuration\n' > "$TARGET/.env"
+OUT=$(cd "$SANDBOX" && printf '3\n%s\n%s\n1\nn\n' "$TARGET" "$SANDBOX/incoming/rb.tar.gz" \
+    | POSTGRES_USER=postgres POSTGRES_DB=postgres POSTGRES_PASSWORD=postgres bash "$REPO_ROOT/restore.sh" 2>&1)
+RC=$?
+it "restore.sh: declining a full restore preserves the live configuration"
+if [ "$RC" -ne 0 ] && [ "$(cat "$TARGET/.env")" = 'original configuration' ] && [ ! -s "$DOCKER_LOG" ]; then pass
+else fail "restore changed files or called Docker before confirmation" "$OUT"; fi
+teardown_sandbox
+
 # --- remnawave-backup.sh "entire folder": a stale dump never replaces the fresh one
 
 it "remnawave-backup.sh entire-folder copy skips db_backup.sql* and backups/"

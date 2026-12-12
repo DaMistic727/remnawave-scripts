@@ -38,8 +38,6 @@ case $choice in
     *) RESTORE_PATH="/opt/remnawave" ;;
 esac
 
-mkdir -p "$RESTORE_PATH" || { echo -e "${RED}✖ Error: Could not create directory $RESTORE_PATH${NC}"; exit 1; }
-
 echo -e "${YELLOW}📦 Specify the path to the backup archive (.tar.gz):${NC}"
 echo -e "${BLUE}Example: /tmp/backup_20250401_112710.tar.gz${NC}"
 prompt_input "${BLUE}Enter the path${NC}" BACKUP_ARCHIVE ""
@@ -75,6 +73,19 @@ echo -e "${BLUE}  2) Restore only database (keep existing files)${NC}"
 echo -ne "Choose an option (1-2) [1]: "
 read mode
 mode=${mode:-1}
+
+case "$mode" in
+    1) echo -e "${YELLOW}⚠ This will overwrite configuration files in $RESTORE_PATH and replace its database.${NC}" ;;
+    2) echo -e "${YELLOW}⚠ This will replace the database for the installation at $RESTORE_PATH.${NC}" ;;
+    *) echo -e "${RED}✖ Invalid restore mode${NC}"; exit 1 ;;
+esac
+echo -ne "${BLUE}Do you want to proceed? (y/N): ${NC}"
+if ! IFS= read -r confirm || [[ ! "$confirm" =~ ^[Yy]$ ]]; then
+    echo -e "${RED}✖ Restore aborted by user${NC}"
+    exit 1
+fi
+
+mkdir -p "$RESTORE_PATH" || { echo -e "${RED}✖ Error: Could not create directory $RESTORE_PATH${NC}"; exit 1; }
 
 if ! command -v docker >/dev/null 2>&1; then
     echo -e "${YELLOW}⚠ Docker not found. Installing Docker...${NC}"
@@ -202,14 +213,6 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
     done
 
     if [ -f "$RESTORE_PATH/db_backup.sql" ]; then
-        echo -e "${YELLOW}⚠ Warning: This will replace all data in the database '$POSTGRES_DB' as user '$POSTGRES_USER'.${NC}"
-        echo -ne "${BLUE}Do you want to proceed? (y/N): ${NC}"
-        read confirm
-        if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
-            echo -e "${RED}✖ Restore aborted by user${NC}"
-            exit 1
-        fi
-
         # Safety dump of the current data before anything is dropped
         SAFETY_DUMP="${RESTORE_PATH%/}_pre_restore_$(date +%Y%m%d_%H%M%S).sql"
         echo -e "${BLUE}Saving current database to $SAFETY_DUMP...${NC}"
