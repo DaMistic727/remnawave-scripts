@@ -777,7 +777,7 @@ check_shm_in_compose() {
 }
 
 add_shm_volume_to_compose() {
-    local compose_file="$1" service="$2" candidate backup_file
+    local compose_file="$1" service="$2" output_var="${3:-}" candidate backup_file
     candidate=$(mktemp "${compose_file}.selfsteal.XXXXXX") || return 1
     if ! cp -p "$compose_file" "$candidate" ||
        ! compose_service_shm "$compose_file" "$service" add > "$candidate" ||
@@ -792,12 +792,15 @@ add_shm_volume_to_compose() {
         log_error "Failed to write $compose_file"
         return 1
     fi
+    if [ -n "$output_var" ]; then
+        printf -v "$output_var" '%s' "$backup_file"
+    fi
     log_success "Updated the $service mount; previous configuration: $backup_file"
 }
 
 configure_remnanode_socket() {
     [ "$USE_SOCKET" = true ] || return 0
-    local container metadata service project project_dir compose_file image state choice
+    local container metadata service project project_dir compose_file image state choice previous_config
     local containers
     containers=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E 'remnanode|xray|marzban' || true)
     [ -n "$containers" ] || return 0
@@ -831,7 +834,8 @@ configure_remnanode_socket() {
             fi
         fi
         [ "$choice" = 1 ] || continue
-        if [ "$state" != active ] && ! add_shm_volume_to_compose "$compose_file" "$service"; then
+        previous_config=""
+        if [ "$state" != active ] && ! add_shm_volume_to_compose "$compose_file" "$service" previous_config; then
             continue
         fi
         if (cd "$project_dir" && docker compose -p "$project" -f "$compose_file" up -d --no-deps --force-recreate "$service"); then
@@ -842,6 +846,15 @@ configure_remnanode_socket() {
             fi
         else
             log_error "Failed to recreate $service"
+            if [ -n "$previous_config" ]; then
+                if mv -f -- "$previous_config" "$compose_file"; then
+                    log_warning "Restored the previous Compose configuration for $service"
+                    (cd "$project_dir" && docker compose -p "$project" -f "$compose_file" up -d --no-deps --force-recreate "$service") ||
+                        log_error "Could not start $service with its previous configuration"
+                else
+                    log_error "Could not restore $compose_file; previous configuration: $previous_config"
+                fi
+            fi
         fi
     done
 }
