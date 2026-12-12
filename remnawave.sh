@@ -4,7 +4,7 @@
 # VERSION=6.8.1
 
 SCRIPT_VERSION="6.8.1"
-BACKUP_SCRIPT_VERSION="1.7.2"  # Версия backup скрипта создаваемого Schedule функцией
+BACKUP_SCRIPT_VERSION="1.7.4"  # Версия backup скрипта создаваемого Schedule функцией
 
 # Original invocation, captured before any shifting, so a self-update can
 # re-exec the new script with exactly the command the user typed.
@@ -4569,7 +4569,7 @@ schedule_create_backup_script() {
 #!/bin/bash
 
 # Backup Script Version - used for compatibility checking
-BACKUP_SCRIPT_VERSION="1.7.2"
+BACKUP_SCRIPT_VERSION="1.7.4"
 BACKUP_SCRIPT_DATE="$(date '+%Y-%m-%d')"
 BACKUP_HEADER_EOF
     declare -f env_file_value >> "$BACKUP_SCRIPT_FILE"
@@ -11884,7 +11884,7 @@ ask_short_uuid_settings() {
 # Read a literal .env assignment without evaluating the file as shell code.
 env_file_value() {
     local file="$1" key="$2" value="" line result="" rest found=false slash='\'
-    local assignment='^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*=[[:blank:]]*(.*)$'
+    local assignment='^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*[=:][[:blank:]]*(.*)$'
     local single="^'(([^'\\\\]|\\\\.)*)'[[:blank:]]*(#.*)?$"
     local double='^"(([^"\\]|\\.)*)"[[:blank:]]*(#.*)?$'
     local escape='^([^\\]*)\\(.)(.*)$'
