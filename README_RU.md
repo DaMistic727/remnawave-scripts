@@ -152,7 +152,8 @@ remnanode xray_log_err    # ошибки Xray в реальном времени
 ```
 
 Стабильные версии Xray ищутся среди последних 100 релизов; если их нет,
-показываются pre-release.
+показываются pre-release. Запросы к GitHub API ограничены 30 секундами.
+Введённый вручную тег должен быть подтверждён успешным ответом API релизов.
 Обновите CLI: `sudo remnanode install-script`, затем запустите `sudo remnanode core-update`.
 
 <details>
