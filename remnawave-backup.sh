@@ -243,7 +243,7 @@ send_telegram() {
     local topic_args=()
     [ -n "$TELEGRAM_TOPIC_ID" ] && topic_args=(--form-string "message_thread_id=$TELEGRAM_TOPIC_ID")
     rm -f "$RESPONSE_FILE"
-    curl_config | curl -s -K - \
+    curl_config | curl -s --connect-timeout 20 --max-time 600 -K - \
         --form-string "chat_id=$TELEGRAM_CHAT_ID" \
         "${topic_args[@]}" \
         -F "document=@$file" \
@@ -254,7 +254,11 @@ send_telegram() {
 
 if [ "$ARCHIVE_SIZE" -gt "$MAX_SIZE_MB" ]; then
     echo "Archive size ($ARCHIVE_SIZE MB) exceeds $MAX_SIZE_MB MB, splitting into parts..."
-    split -b 49m "$ARCHIVE_NAME" "$WORK_DIR/part_"
+    if ! split -b 49m "$ARCHIVE_NAME" "$WORK_DIR/part_"; then
+        echo "Error: Could not split the backup for Telegram"
+        keep_local_copy
+        exit 1
+    fi
     PARTS=("$WORK_DIR"/part_*)
     PART_COUNT=${#PARTS[@]}
     for i in "${!PARTS[@]}"; do

@@ -267,6 +267,8 @@ remnawave schedule                   # cron schedule, retention, Telegram delive
 remnawave restore --file backup.tar.gz
 ```
 
+The standalone `remnawave-backup.sh` allows 20 seconds to connect to Telegram and 10 minutes per upload. An undelivered archive is kept in the installation's `backups/` directory.
+
 Before every `update` a safety snapshot (DB dump + configs) is created under `backups/pre-update-*`. Restores are checked for panel version compatibility.
 
 <details>
