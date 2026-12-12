@@ -534,7 +534,10 @@ eval "$(awk '
 validate_and_fix_backup_config() { :; }
 BACKUP_CONFIG_FILE="$SANDBOX/backup-config.json"
 BACKUP_SCRIPT_FILE="$SANDBOX/backup.sh"
+BACKUP_SCRIPT_VERSION="1.7.99"
 schedule_create_backup_script >/dev/null
+it "generated scheduled backup uses the version selected by its caller"
+assert_contains "$(head -10 "$BACKUP_SCRIPT_FILE")" 'BACKUP_SCRIPT_VERSION="1.7.99"'
 it "generated scheduled backup includes a working credential parser"
 OUT=$(bash -n "$BACKUP_SCRIPT_FILE" && bash -c '
     eval "$(sed "/^umask 077/,$ d" "$1")"
