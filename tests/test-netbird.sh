@@ -88,6 +88,13 @@ echo "curl $*" >> "$CALLS"
 [ -n "${STUB_CURL_FAIL:-}" ] && exit 6
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+if [ "${STUB_CURL_STALL:-0}" = "1" ] && [[ "$*" == *" --max-time "* && "$*" == *" --retry-max-time "* ]]; then
+    exit 28
+fi
+if [ "${STUB_INSTALLER_TRUNCATED:-0}" = "1" ]; then
+    printf '#!/bin/sh\nif true; then\n' > "$out"
+    exit 0
+fi
 cat > "$out" <<'INST'
 echo "installer $*" >> "$CALLS"
 [ "${STUB_INSTALLER_EXIT:-0}" = 0 ] || exit "$STUB_INSTALLER_EXIT"
@@ -128,6 +135,7 @@ STUB
     SKIP_FIREWALL=false PURGE_CONFIG=false SETUP_KEY="" SETUP_KEY_FILE="" KEY_FROM_ARG=false
     MANAGEMENT_URL="" HOSTNAME_NAME="" WG_PORT=0 LOG_FILE="" PACKAGE_MGR=apt OS=ubuntu
     unset STUB_DOWN_EXIT STUB_UPGRADE_EXIT STUB_APT_INSTALL_EXIT STUB_CURL_FAIL STUB_INSTALLER_EXIT STUB_UFW_STATUS
+    unset STUB_CURL_STALL STUB_INSTALLER_TRUNCATED
 }
 
 nb_teardown() {
@@ -277,6 +285,20 @@ out=$(in_script install_netbird)
 it "forced reinstall: a download failure aborts before removing the package"
 assert_contains "$out" "RC=4"
 assert_file_exists "$SANDBOX/bin/netbird"
+nb_teardown
+
+nb_setup; nb_install_fake bin; FORCE_MODE=true; export STUB_CURL_STALL=1
+out=$(in_script install_netbird)
+it "forced reinstall: a stalled transfer reaches a deadline before touching NetBird"
+if [[ "$out" == *"RC=4"* ]] && ! grep -Eq '^netbird (down|service stop)' "$CALLS"; then pass
+else fail "installer download did not fail before service changes" "$out"; fi
+nb_teardown
+
+nb_setup; nb_install_fake bin; FORCE_MODE=true; export STUB_INSTALLER_TRUNCATED=1
+out=$(in_script install_netbird)
+it "forced reinstall: a truncated installer leaves the current binary in place"
+if [[ "$out" == *"RC=4"* ]] && [ -x "$SANDBOX/bin/netbird" ]; then pass
+else fail "installed executable was removed" "$out"; fi
 nb_teardown
 
 nb_setup
