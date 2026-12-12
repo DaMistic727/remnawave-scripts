@@ -53,7 +53,7 @@ fi
 case "$1" in
     inspect)
         case "$*" in
-            *Health.Status*) echo "healthy" ;;
+            *Health.Status*) echo "${STUB_DB_HEALTH:-healthy}" ;;
             *"{{.Name}}"*) echo "/remnawave-db" ;;
         esac
         exit 0 ;;
@@ -65,7 +65,7 @@ case "$1" in
         exit 0 ;;
     exec)
         case "$*" in
-            *pg_isready*) exit 0 ;;
+            *pg_isready*) exit "${STUB_PG_NOT_READY:-0}" ;;
             *pg_dump*)
                 [ "${STUB_PGDUMP_FAIL:-0}" = "1" ] && exit 1
                 printf -- '-- PostgreSQL database dump\n-- SAFETY DUMP of current data\nCREATE TABLE users (id int);\n'
@@ -444,6 +444,24 @@ RC=$?
 it "generated restore-volume.sh fails without restarting a bot after a bad dump"
 if [ "$RC" -eq 1 ] && ! grep -Eq '\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
 else fail "rc=$RC" "$OUT"; fi
+
+: > "$DOCKER_LOG"
+printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/sleep"
+chmod +x "$SANDBOX/bin/sleep"
+bot_section=$(awk '/^# Восстановление Telegram ботов \(если есть\)/{inside=1} /^RESTORE_SCRIPT_EOF$/{inside=0} inside' "$SCRIPT_UNDER_TEST")
+OUT=$(printf 'y\n' | SCRIPT_DIR="$BOTS" STUB_PG_NOT_READY=1 bash -e -c "$bot_section" 2>&1)
+RC=$?
+it "generated restore-volume.sh skips bot import and startup after PostgreSQL readiness times out"
+if [ "$RC" -eq 1 ] && ! grep -Eq 'psql|\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+
+: > "$DOCKER_LOG"
+panel_section=$(awk '/^# Функция ожидания здоровья БД/{inside=1} /^# Восстановление Telegram ботов \(если есть\)/{exit} inside' "$SCRIPT_UNDER_TEST")
+OUT=$(DB_CONTAINER=remnawave-db APP_DIR="$TARGET" STUB_DB_HEALTH=starting bash -e -c "$panel_section" 2>&1)
+RC=$?
+it "generated restore-volume.sh leaves the panel stopped after its database healthcheck times out"
+if [ "$RC" -eq 1 ] && ! grep -Eq 'compose up -d$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
 teardown_sandbox
 
 it "generated restore-volume.sh wipes the volume in place instead of volume rm + merge"
@@ -485,6 +503,15 @@ drop_line=$(grep -n -F "DROP SCHEMA" "$DOCKER_LOG" | head -1 | cut -d: -f1)
 if [ -n "$stop_line" ] && [ -n "$drop_line" ] && [ "$stop_line" -lt "$drop_line" ]; then pass; else fail "stop=$stop_line drop=$drop_line" "$(cat "$DOCKER_LOG")"; fi
 it "restore.sh starts everything again at the end"
 assert_contains "$(tail -1 "$DOCKER_LOG")" "compose up -d"
+teardown_sandbox
+
+setup_restore_sh_case
+printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/sleep"
+chmod +x "$SANDBOX/bin/sleep"
+STUB_PG_NOT_READY=1 run_restore_sh 2
+it "restore.sh stops before dump or schema changes if PostgreSQL never gets ready"
+if [ "$RC" -eq 1 ] && ! grep -Eq 'pg_dump|DROP SCHEMA' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$(cat "$DOCKER_LOG")"; fi
 teardown_sandbox
 
 setup_restore_sh_case

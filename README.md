@@ -268,6 +268,8 @@ remnawave schedule                   # cron schedule, retention, Telegram delive
 remnawave restore --file backup.tar.gz
 ```
 
+The standalone restore scripts stop the import or service startup if PostgreSQL fails its readiness check.
+
 Before every `update` a safety snapshot (DB dump + configs) is created under `backups/pre-update-*`. Restores are checked for panel version compatibility. If a Telegram bot database import fails, the bot stays stopped and its dump is kept for recovery.
 
 For archives made by the standalone `remnawave-backup.sh`, `restore.sh` asks for confirmation before extracting files or changing services.

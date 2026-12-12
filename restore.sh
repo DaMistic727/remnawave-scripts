@@ -248,10 +248,18 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
     fi
 
     echo -e "${BLUE}Waiting for database container to be ready...${NC}"
+    db_ready=false
     for _ in $(seq 1 60); do
-        docker exec remnawave-db pg_isready -U "$POSTGRES_USER" >/dev/null 2>&1 && break
+        if docker exec remnawave-db pg_isready -t 1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+            db_ready=true
+            break
+        fi
         sleep 1
     done
+    if [ "$db_ready" = false ]; then
+        echo -e "${RED}✖ Error: PostgreSQL did not become ready; restore aborted before importing the dump${NC}"
+        exit 1
+    fi
 
     if [ -f "$RESTORE_PATH/db_backup.sql" ]; then
         # Safety dump of the current data before anything is dropped

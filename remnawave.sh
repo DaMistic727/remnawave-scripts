@@ -5346,6 +5346,7 @@ else
     echo "⚠️  Database container started but healthcheck timeout"
     echo "   Check logs: docker logs $DB_CONTAINER"
     echo "   Current status: $(docker inspect --format='{{.State.Health.Status}}' "$DB_CONTAINER" 2>/dev/null || echo 'unknown')"
+    exit 1
 fi
 
 if [ -f "$APP_DIR/docker-compose.yml" ]; then
@@ -5361,6 +5362,7 @@ if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
     echo "Restoring Telegram Bots"
     echo "==================================="
     echo
+    bot_readiness_failed=false
 
     for bot_dir in "$SCRIPT_DIR/telegram-bots"/*; do
         if [ ! -d "$bot_dir" ]; then
@@ -5436,14 +5438,20 @@ if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
         if [ -f "$bot_db_dump" ]; then
             if [ "$has_db_container" = "true" ]; then
                 echo "  Starting bot database..."
-                docker start "$bot_db_container" >/dev/null 2>&1 || true
+                if ! docker start "$bot_db_container" >/dev/null 2>&1; then
+                    echo "  ❌ Failed to start $bot_db_container (dump kept at: $bot_db_dump)"
+                    bot_readiness_failed=true
+                    continue
+                fi
                 bot_db_wait=0
-                until docker exec "$bot_db_container" pg_isready -U postgres >/dev/null 2>&1; do
+                until docker exec "$bot_db_container" pg_isready -t 1 -U postgres >/dev/null 2>&1; do
+                    if [ "$bot_db_wait" -ge 30 ]; then
+                        echo "  ❌ $bot_db_container did not become ready (dump kept at: $bot_db_dump)"
+                        bot_readiness_failed=true
+                        continue 2
+                    fi
                     sleep 2
                     bot_db_wait=$((bot_db_wait + 1))
-                    if [ $bot_db_wait -gt 30 ]; then
-                        break
-                    fi
                 done
                 echo "  Importing database dump..."
                 # Same legacy pg_dumpall handling as restore_telegram_bots.
@@ -5492,6 +5500,7 @@ if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
     echo
     echo "Telegram bots processed"
     [ "$bot_database_failed" = false ] || exit 1
+    [ "$bot_readiness_failed" = false ] || exit 1
 fi
 
 echo
