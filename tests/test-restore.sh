@@ -44,8 +44,12 @@ if [ "$1" = "compose" ]; then
                 [ -f "$SANDBOX/running" ] && echo "cid0123456789"
             fi
             exit 0 ;;
-        down|stop) rm -f "$SANDBOX/running"; exit 0 ;;
-        up) touch "$SANDBOX/running"; exit 0 ;;
+        down|stop)
+            [ "${STUB_DOWN_FAIL:-0}" != "1" ] || exit 1
+            rm -f "$SANDBOX/running"; exit 0 ;;
+        up)
+            if [ "$*" = "up -d" ] && [ "${STUB_RESTART_FAIL:-0}" = "1" ]; then exit 1; fi
+            touch "$SANDBOX/running"; exit 0 ;;
         config) exit 1 ;;
         *) exit 0 ;;
     esac
@@ -355,6 +359,20 @@ stop_line=$(grep -n -F "compose stop" "$DOCKER_LOG" | head -1 | cut -d: -f1)
 drop_line=$(grep -n -F "DROP SCHEMA" "$DOCKER_LOG" | head -1 | cut -d: -f1)
 up_after=$(awk -v d="${drop_line:-0}" 'NR > d && /compose up -d$/ { print NR; exit }' "$DOCKER_LOG")
 if [ -n "$stop_line" ] && [ -n "$drop_line" ] && [ "$stop_line" -lt "$drop_line" ] && [ -n "$up_after" ]; then pass; else fail "stop=$stop_line drop=$drop_line up=$up_after" "$(cat "$DOCKER_LOG")"; fi
+teardown_sandbox
+
+setup_restore_case
+RESTORE_SAFETY_BACKUP_DIR="$SANDBOX/safety"
+mkdir -p "$RESTORE_SAFETY_BACKUP_DIR"
+printf '%s\n' '-- SAFETY DUMP' > "$RESTORE_SAFETY_BACKUP_DIR/database_safety.sql"
+OUT=$(STUB_DOWN_FAIL=1 rollback_from_safety_backup "$TARGET" remnawave true 2>&1); RC=$?
+it "rollback aborts before SQL when the running Compose project cannot be stopped"
+if [ "$RC" -eq 1 ] && ! grep -q 'DROP SCHEMA' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+: > "$DOCKER_LOG"
+OUT=$(STUB_RESTART_FAIL=1 rollback_from_safety_backup "$TARGET" remnawave true 2>&1); RC=$?
+it "rollback reports failure if the recovered installation cannot start"
+assert_rc "$RC" 1
 teardown_sandbox
 
 # --- A7: restore under another name ------------------------------------------------
