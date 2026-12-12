@@ -141,12 +141,14 @@ get_current_xray_core_version() {
 
 # Version validation via GitHub API
 validate_version() {
-    local version="$1"
-    local response=$(curl -s "https://api.github.com/repos/XTLS/Xray-core/releases/tags/$version")
-    if echo "$response" | grep -q '"message": "Not Found"'; then
-        echo "invalid"
-    else
+    local version="$1" response
+    if response=$(curl -fsSL --connect-timeout 10 --max-time 30 \
+            "https://api.github.com/repos/XTLS/Xray-core/releases/tags/$version" 2>/dev/null) &&
+       [[ "$response" =~ \"tag_name\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]] &&
+       [ "${BASH_REMATCH[1]}" = "$version" ]; then
         echo "valid"
+    else
+        echo "invalid"
     fi
 }
 
@@ -157,14 +159,14 @@ fetch_versions() {
     
     if [ "$include_prereleases" = true ]; then
         colorized_echo cyan "   Including pre-releases..."
-        latest_releases=$(curl -s "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=8")
+        latest_releases=$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=8" 2>/dev/null) || latest_releases=""
     else
         colorized_echo cyan "   Stable releases only..."
         # XTLS помечает большинство релизов как pre-release: последний
         # стабильный тег может находиться глубоко в списке (15+ записей).
         # При маленькой per_page в выборку попадают только pre-release, и
         # фильтр ниже не находит ни одной стабильной версии.
-        latest_releases=$(curl -s "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=100")
+        latest_releases=$(curl -fsSL --connect-timeout 10 --max-time 30 "https://api.github.com/repos/XTLS/Xray-core/releases?per_page=100" 2>/dev/null) || latest_releases=""
     fi
     
     if [ -z "$latest_releases" ] || echo "$latest_releases" | grep -q '"message":'; then

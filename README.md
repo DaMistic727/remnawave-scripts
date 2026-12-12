@@ -151,7 +151,8 @@ remnanode xray_log_err    # real-time Xray errors
 ```
 
 Stable Xray versions are searched across the latest 100 releases, with a fallback to
-pre-releases if none are found.
+pre-releases if none are found. GitHub API requests have a 30-second limit, and a
+custom tag must be confirmed by a successful release response.
 Xray updates keep the installed binary if fetching the checksum fails. Releases whose checksum asset returns HTTP 404 remain installable with a warning.
 Refresh the CLI with `sudo remnanode install-script`, then run `sudo remnanode core-update`.
 
