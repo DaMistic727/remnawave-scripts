@@ -269,6 +269,8 @@ remnawave restore --file backup.tar.gz
 
 Before every `update` a safety snapshot (DB dump + configs) is created under `backups/pre-update-*`. Restores are checked for panel version compatibility.
 
+For archives made by the standalone `remnawave-backup.sh`, `restore.sh` asks for confirmation before extracting files or changing services.
+
 <details>
 <summary><b>🚚 Server migration & manual restore</b></summary>
 
