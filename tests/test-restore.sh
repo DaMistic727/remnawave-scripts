@@ -51,7 +51,7 @@ fi
 case "$1" in
     inspect)
         case "$*" in
-            *Health.Status*) echo "${STUB_DB_HEALTH:-healthy}" ;;
+            *Health.Status*) echo "${STUB_DB_HEALTH-healthy}" ;;
             *"{{.Name}}"*) echo "/remnawave-db" ;;
         esac
         exit 0 ;;
@@ -396,6 +396,12 @@ RC=$?
 it "generated restore-volume.sh leaves the panel stopped after its database healthcheck times out"
 if [ "$RC" -eq 1 ] && ! grep -Eq 'compose up -d$' "$DOCKER_LOG"; then pass
 else fail "rc=$RC" "$OUT"; fi
+: > "$DOCKER_LOG"
+OUT=$(DB_CONTAINER=remnawave-db APP_DIR="$TARGET" STUB_DB_HEALTH='' bash -e -c "$panel_section" 2>&1)
+RC=$?
+it "generated restore-volume.sh accepts a ready PostgreSQL without a Compose healthcheck"
+if [ "$RC" -eq 0 ] && grep -q 'pg_isready' "$DOCKER_LOG" && grep -Eq 'compose up -d$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
 teardown_sandbox
 
 it "generated restore-volume.sh wipes the volume in place instead of volume rm + merge"
@@ -506,7 +512,7 @@ assert_eq "$(compose_db_container) $(compose_db_volume)" "remnawave-db remnawave
 teardown_sandbox
 
 it "generated backup script version is bumped so existing installs regenerate it"
-assert_contains "$bk" 'BACKUP_SCRIPT_VERSION="1.7.2"'
+assert_contains "$bk" 'BACKUP_SCRIPT_VERSION="1.7.3"'
 
 # --- install: secrets reused from an existing .env --------------------------------
 
