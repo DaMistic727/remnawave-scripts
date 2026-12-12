@@ -262,6 +262,8 @@ bash <(curl -Ls https://github.com/DigneZzZ/remnawave-scripts/raw/main/netbird.s
 
 ## 💾 Бэкапы и миграция
 
+Отдельный скрипт бэкапа указывает время UTC в подписях Telegram.
+
 ```bash
 remnawave backup                     # полный бэкап (.tar.gz) или --data-only (только БД)
 remnawave schedule                   # cron-расписание, ретеншн, доставка в Telegram

@@ -261,6 +261,8 @@ Full documentation: **[README-netbird.md](./README-netbird.md)**
 
 ## 💾 Backups & Migration
 
+The standalone backup shows UTC timestamps in Telegram captions.
+
 ```bash
 remnawave backup                     # full backup (.tar.gz) or --data-only (DB only)
 remnawave schedule                   # cron schedule, retention, Telegram delivery
