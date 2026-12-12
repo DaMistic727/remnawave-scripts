@@ -14,33 +14,33 @@ jobs:
       matrix:
         include:
           - label: PR 1
-            sha: f1de78c5553c3e3a59de177844ef9bf490f87223
+            sha: e1028366137ed7820bb3a2cda5d28a2cde587122
           - label: PR 2
-            sha: 85faa2bcada4e29840d7dc66d99cbfffe9175da5
+            sha: 0d71bb1eb04134ca560c8840c2e9ba23a33cc3f6
           - label: PR 3
-            sha: fc618d4b4fc5dc3ac4a048b6beec9f913eaf7ac1
+            sha: 6665d7b3c528ede8b2ec2f27d4b3948437dfd53d
           - label: PR 4
-            sha: c09e70f0bedcad528f091fe13490824efc6375d3
+            sha: 303f05af7d7671e32d3b4c41bf7c14c2e99945c7
           - label: PR 5
-            sha: 720a997510732ba0c870ae23e6dcd7fa7578fd3b
+            sha: eefa9d351f179c108954a515a6a9370598e65ecf
           - label: PR 6
-            sha: 29fdfb25dbe1987a508ba2d6d68223790e010c56
+            sha: 946b7f5c8e03641d2fb5682f3700ffe23af0ea86
           - label: PR 7
             sha: 734abfe06c1eedf589299e1f65c4f7a7eb4020a0
           - label: PR 8
             sha: 86c3bf839261ddb8da3d91f7891259914b617597
           - label: PR 9
-            sha: 797e870b4e94f039ad7afb48e1103d3738c2af67
+            sha: e29a97c60db569f878dbceec1c54967d4b3739e4
           - label: PR 10
             sha: 358b7f61582a824a92539788ec3c3857fc9dbdbc
           - label: PR 11
-            sha: 887f662828857b11e57dc2572bccab17e165b10d
+            sha: cf30640e9ba08be00d7cd2da6a4ffc7c5e2548ab
           - label: PR 12
-            sha: a898fb95ea046f049212b46e9c5952f92927e0c4
+            sha: 17e8875ff1b6c68bc5ff77963a31b6032533cc9a
           - label: PR 13
-            sha: e55b7969b00ccde564e0600f8de0e5290e788bf7
+            sha: d060dbe07c3bda3e2c42f9b229be64d06669b9bd
           - label: PR 14
-            sha: ee41e45baa77684921e286baa16d3f6f5d5ca843
+            sha: 044d11bcc053c770e277466860f3372578f8f9e2
           - label: PR 15
             sha: 7b62d56ba99f9b5bf6651fc05f667eaa01df2c26
           - label: PR 16
@@ -59,8 +59,159 @@ jobs:
           git merge-base --is-ancestor c52fb7053f45156130365bda964187d214d8a18d HEAD
           git diff --check c52fb7053f45156130365bda964187d214d8a18d HEAD
       - name: Bash syntax and ShellCheck
+        shell: bash
         run: |
-          for f in ./*.sh tests/*.sh tests/lib/*.sh; do bash -n "$f"; done
-          shellcheck --severity=error ./*.sh tests/*.sh tests/lib/*.sh
+          files=(./*.sh tests/*.sh tests/lib/*.sh)
+          for f in "${files[@]}"; do bash -n "$f"; done
+          # Before PR 10 is merged, suppress SC2218 only at the three upstream
+          # calls to a dynamically loaded function. Runtime uses the exact HEAD.
+          lint_copy=$(mktemp)
+          awk '/^is_remnanode_up; assert_/ { print "# shellcheck disable=SC2218" } { print }' tests/test-remnanode-safety.sh > "$lint_copy"
+          for f in "${!files[@]}"; do
+            if [ "${files[f]}" = tests/test-remnanode-safety.sh ]; then files[f]="$lint_copy"; fi
+          done
+          shellcheck --severity=error "${files[@]}"
       - name: Regression tests
         run: bash tests/run-tests.sh
+  combined:
+    name: Integration · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        sha: [09dce86f4001a38ae18313b01f6f866b712eb36a]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Syntax, ShellCheck and Compose-validated suite
+        env:
+          EXPECTED_HEAD: ${{ matrix.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git merge-base --is-ancestor c52fb7053f45156130365bda964187d214d8a18d HEAD
+          git diff --check c52fb7053f45156130365bda964187d214d8a18d HEAD
+          for f in ./*.sh tests/*.sh tests/lib/*.sh; do bash -n "$f"; done
+          shellcheck --severity=error ./*.sh tests/*.sh tests/lib/*.sh
+          validator=$(mktemp)
+          printf '#!/usr/bin/env bash\nexec docker compose "$@"\n' > "$validator"
+          chmod +x "$validator"
+          COMPOSE_VALIDATOR="$validator" bash tests/run-tests.sh
+  postgres:
+    name: Legacy PostgreSQL ${{ matrix.major }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [16, 17]
+        sha: [09dce86f4001a38ae18313b01f6f866b712eb36a]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore a fresh and an existing PostgreSQL cluster
+        shell: bash
+        env:
+          PG_MAJOR: ${{ matrix.major }}
+        run: |
+          work=$(mktemp -d)
+          trap 'docker rm -f qa-pg-source qa-pg-target >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          for c in qa-pg-source qa-pg-target; do
+            docker run -d --rm --name "$c" -e POSTGRES_PASSWORD=fixture "postgres:$PG_MAJOR" >/dev/null
+            for ((i=0;i<60;i++)); do
+              if docker exec "$c" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
+              sleep 1
+            done
+            docker exec "$c" pg_isready -h 127.0.0.1 -U postgres
+          done
+          docker exec qa-pg-source psql -X -U postgres -c 'CREATE ROLE bot LOGIN'
+          docker exec qa-pg-source psql -X -U postgres -c 'CREATE DATABASE shop OWNER bot'
+          docker exec qa-pg-source psql -X -U postgres -d shop -c 'SET ROLE bot; CREATE TABLE orders(id integer); INSERT INTO orders VALUES (42)'
+          docker exec qa-pg-source pg_dumpall -c -U postgres | gzip > "$work/legacy.sql.gz"
+          python3 - "$work" <<'PY'
+          from pathlib import Path
+          import re, sys
+          text = Path("remnawave.sh").read_text()
+          filters = re.findall(r"^([ \t]*/\^-- PostgreSQL database cluster dump\$/[^\n]*\n.*?)^[ \t]*' \| docker exec -i", text, re.S|re.M)
+          assert len(filters) == 2, len(filters)
+          for n, body in enumerate(filters):
+              (Path(sys.argv[1]) / f"filter-{n}.awk").write_text(body)
+          PY
+          for filter in "$work"/filter-*.awk; do
+            gunzip -c "$work/legacy.sql.gz" | awk -f "$filter" |
+              docker exec -i qa-pg-target psql -X -q -U postgres --set ON_ERROR_STOP=on >/dev/null
+            test "$(docker exec qa-pg-target psql -XAt -U postgres -d shop -c 'SELECT id FROM orders')" = 42
+          done
+  standalone:
+    name: Standalone rollback · Docker and PostgreSQL 17
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        sha: [09dce86f4001a38ae18313b01f6f866b712eb36a]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore old configuration and data after SQL failure
+        shell: bash
+        run: |
+          script="$PWD/restore.sh"
+          work=$(mktemp -d)
+          install="$work/installation"
+          mkdir "$install" "$work/archive"
+          export COMPOSE_PROJECT_NAME=qa-standalone
+          trap '(cd "$install" && docker compose down -v) || true; rm -rf "$work"' EXIT
+          cd "$install"
+          cat > docker-compose.yml <<'EOF'
+          services:
+            remnawave-db:
+              image: postgres:17
+              container_name: remnawave-db
+              environment:
+                POSTGRES_USER: ${POSTGRES_USER}
+                POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+                POSTGRES_DB: ${POSTGRES_DB}
+              volumes: [db:/var/lib/postgresql/data]
+              healthcheck:
+                test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+                interval: 2s
+                timeout: 1s
+                retries: 20
+            app:
+              image: alpine:3.22
+              command: ["sleep", "600"]
+              depends_on:
+                remnawave-db:
+                  condition: service_healthy
+          volumes:
+            db:
+          EOF
+          printf 'POSTGRES_USER=postgres\nPOSTGRES_PASSWORD=fixture\nPOSTGRES_DB=postgres\nMARK=original\n' > .env
+          docker compose up -d --wait --wait-timeout 60
+          docker compose exec -T remnawave-db psql -X -U postgres -c 'CREATE TABLE previous(id integer); INSERT INTO previous VALUES (73)'
+          cp .env "$work/original.env"
+          cp docker-compose.yml "$work/original.yaml"
+          cp docker-compose.yml "$work/archive/"
+          sed 's/MARK=original/MARK=incoming/' .env > "$work/archive/.env"
+          printf '%s\n' 'CREATE TABLE replacement(id integer);' 'SELECT * FROM absent_fixture;' > "$work/archive/db_backup.sql"
+          printf 'new only\n' > "$work/archive/new.conf"
+          tar -czf "$work/archive.tar.gz" -C "$work/archive" .
+          if printf '3\n%s\n%s\n1\ny\n' "$install" "$work/archive.tar.gz" | bash "$script"; then
+            echo "Expected the invalid SQL import to fail" >&2
+            exit 1
+          fi
+          cmp .env "$work/original.env"
+          cmp docker-compose.yml "$work/original.yaml"
+          test ! -e new.conf
+          test "$(docker compose exec -T remnawave-db psql -XAt -U postgres -c 'SELECT id FROM previous')" = 73
+          test -n "$(docker compose ps --status running -q app)"
