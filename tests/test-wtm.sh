@@ -10,6 +10,7 @@ SUITE_NAME="wtm"
 WTM_SCRIPT="${1:-$REPO_ROOT/wtm.sh}"
 
 WTM_FUNCS="error_exit error ok warn info step confirm_action
+    remote_wtm_version download_and_install_wtm
     port_listeners listeners_on_addrs port_conflicting_listeners check_port_available
     port_listener_is_tor check_tor_ports check_port_listening tor_conf_port tor_dns_port
     host_has_ipv4_route temporary_dns_servers backup_dns setup_temporary_dns restore_dns
@@ -443,5 +444,44 @@ warp_wgcf_update() { return 0; }
 warp_apply_license "$acc" "AAAA1111-BBBB2222-CCCC3333" >/dev/null 2>&1
 it "an accepted key stays written"
 assert_contains "$(cat "$acc")" "AAAA1111-BBBB2222-CCCC3333"
+
+new_sandbox
+SCRIPT_URL=https://example.invalid/wtm.sh
+curl() {
+    local out="" previous=""
+    for arg in "$@"; do
+        [ "$previous" != -o ] || out="$arg"
+        previous="$arg"
+    done
+    if [ "${WTM_TEST_STALL:-0}" = "1" ] && [[ "$*" == *" --connect-timeout "* && "$*" == *" --max-time "* ]]; then
+        return 28
+    fi
+    if [ -n "$out" ] && [ "${WTM_TEST_VALID:-0}" = "1" ]; then
+        printf '#!/usr/bin/env bash\n# VERSION=1.6.1\nexit 0\n' > "$out"
+    elif [ -n "$out" ]; then
+        printf '#!/usr/bin/env bash\n# VERSION=1.6.3\nif true; then\n' > "$out"
+    else
+        printf '# VERSION=1.6.3\n'
+    fi
+}
+install() { touch "$SANDBOX/install-attempted"; return 1; }
+
+out=$(WTM_TEST_STALL=1 remote_wtm_version); rc=$?
+it "WTM version lookup has finite deadlines and emits no version on timeout"
+if [ "$rc" -ne 0 ] && [ -z "$out" ]; then pass; else fail "rc=$rc" "$out"; fi
+
+out=$(WTM_TEST_STALL=1 download_and_install_wtm 2>&1); rc=$?
+it "WTM does not attempt installation after its update download times out"
+if [ "$rc" -eq 1 ] && [ ! -e "$SANDBOX/install-attempted" ]; then pass; else fail "rc=$rc" "$out"; fi
+
+rm -f "$SANDBOX/install-attempted"
+out=$(download_and_install_wtm 2>&1); rc=$?
+it "WTM rejects a truncated shell script before touching its installed CLI"
+if [ "$rc" -eq 1 ] && [ ! -e "$SANDBOX/install-attempted" ]; then pass; else fail "rc=$rc" "$out"; fi
+
+rm -f -- "$SANDBOX/install-attempted"
+out=$(WTM_TEST_VALID=1 download_and_install_wtm 1.6.3 2>&1); rc=$?
+it "WTM checks the downloaded version against the version approved for update"
+if [ "$rc" -eq 1 ] && [ ! -e "$SANDBOX/install-attempted" ]; then pass; else fail "rc=$rc" "$out"; fi
 
 finish_suite
