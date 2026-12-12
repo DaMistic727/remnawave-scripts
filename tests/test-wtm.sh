@@ -456,7 +456,9 @@ curl() {
     if [ "${WTM_TEST_STALL:-0}" = "1" ] && [[ "$*" == *" --connect-timeout "* && "$*" == *" --max-time "* ]]; then
         return 28
     fi
-    if [ -n "$out" ]; then
+    if [ -n "$out" ] && [ "${WTM_TEST_VALID:-0}" = "1" ]; then
+        printf '#!/usr/bin/env bash\n# VERSION=1.6.1\nexit 0\n' > "$out"
+    elif [ -n "$out" ]; then
         printf '#!/usr/bin/env bash\n# VERSION=1.6.3\nif true; then\n' > "$out"
     else
         printf '# VERSION=1.6.3\n'
@@ -475,6 +477,11 @@ if [ "$rc" -eq 1 ] && [ ! -e "$SANDBOX/install-attempted" ]; then pass; else fai
 rm -f "$SANDBOX/install-attempted"
 out=$(download_and_install_wtm 2>&1); rc=$?
 it "WTM rejects a truncated shell script before touching its installed CLI"
+if [ "$rc" -eq 1 ] && [ ! -e "$SANDBOX/install-attempted" ]; then pass; else fail "rc=$rc" "$out"; fi
+
+rm -f -- "$SANDBOX/install-attempted"
+out=$(WTM_TEST_VALID=1 download_and_install_wtm 1.6.3 2>&1); rc=$?
+it "WTM checks the downloaded version against the version approved for update"
 if [ "$rc" -eq 1 ] && [ ! -e "$SANDBOX/install-attempted" ]; then pass; else fail "rc=$rc" "$out"; fi
 
 finish_suite

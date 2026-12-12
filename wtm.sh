@@ -557,7 +557,7 @@ check_for_updates() {
 # (Same hardening already used by remnanode.sh.)
 download_and_install_wtm() {
     local target="/usr/local/bin/wtm"
-    local tmp_file
+    local tmp_file expected_version="${1:-}"
     tmp_file=$(mktemp "${TMPDIR:-/tmp}/wtm.XXXXXX") || {
         error "Failed to create temporary file"
         return 1
@@ -574,6 +574,11 @@ download_and_install_wtm() {
     new_version=$(grep -m1 "^# VERSION=" "$tmp_file" 2>/dev/null | cut -d'=' -f2)
     if [ -z "$new_version" ] || ! head -n1 "$tmp_file" | grep -q '^#!' || ! bash -n "$tmp_file" 2>/dev/null; then
         error "Downloaded file is not a valid wtm script — aborting update"
+        rm -f "$tmp_file"
+        return 1
+    fi
+    if [ -n "$expected_version" ] && [ "$new_version" != "$expected_version" ]; then
+        error "Update version changed during download; check for updates again"
         rm -f "$tmp_file"
         return 1
     fi
@@ -597,7 +602,7 @@ download_and_install_wtm() {
 
 update_wtm_script() {
     info "Updating WARP & Tor Manager script..."
-    if download_and_install_wtm; then
+    if download_and_install_wtm "$@"; then
         ok "WARP & Tor Manager script updated successfully"
         return 0
     fi
@@ -657,7 +662,7 @@ self_update() {
         info "Updating from version $SCRIPT_VERSION to $remote_script_version..."
     fi
 
-    if update_wtm_script; then
+    if update_wtm_script "$remote_script_version"; then
         ok "Successfully updated to version $remote_script_version"
         echo -e "\033[1;36mRestart wtm to use the new version\033[0m"
     else
