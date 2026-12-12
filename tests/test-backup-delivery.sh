@@ -17,6 +17,7 @@ STUB
 cat > "$SANDBOX/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 cat >/dev/null
+touch "$SANDBOX/upload-attempted"
 connect='' total='' output=''
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -41,4 +42,18 @@ RC=$?
 it "Telegram delivery has both deadlines and a timed-out upload keeps the archive"
 archives=("$SANDBOX"/backups/backup_*.tar.gz)
 if [ "$RC" -eq 1 ] && [ -s "${archives[0]}" ]; then pass; else fail "rc=$RC" "$OUT"; fi
+
+rm -f -- "$SANDBOX/upload-attempted" "$SANDBOX"/backups/backup_*.tar.gz
+printf '#!/bin/sh\nprintf "50\\t%%s\\n" "$2"\n' > "$SANDBOX/bin/du"
+cat > "$SANDBOX/bin/split" <<'STUB'
+#!/usr/bin/env bash
+printf 'partial chunk' > "${4}aa"
+exit 1
+STUB
+chmod +x "$SANDBOX/bin/"{du,split}
+OUT=$(bash "$SANDBOX/backup.sh" 2>&1); RC=$?
+it "split failure retains the complete archive and skips Telegram"
+archives=("$SANDBOX"/backups/backup_*.tar.gz)
+if [ "$RC" -eq 1 ] && [ -s "${archives[0]}" ] && [ ! -e "$SANDBOX/upload-attempted" ]; then pass
+else fail "rc=$RC" "$OUT"; fi
 finish_suite
