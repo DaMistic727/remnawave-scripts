@@ -68,6 +68,13 @@ case "$1" in
                 [ "${STUB_PGDUMP_FAIL:-0}" = "1" ] && exit 1
                 printf -- '-- PostgreSQL database dump\n-- SAFETY DUMP of current data\nCREATE TABLE users (id int);\n'
                 exit 0 ;;
+            *"remnawave-telegram-shop-db psql"*)
+                cat > "$SANDBOX/bot-import.sql"
+                if [ "${STUB_BOT_SQL_FAIL:-0}" = "1" ]; then
+                    echo "ERROR: relation broken" >&2
+                    [[ "$*" != *"ON_ERROR_STOP=on"* ]] || exit 3
+                fi
+                exit 0 ;;
             *"ON_ERROR_STOP=on"*)
                 cat > "$SANDBOX/imported.sql"
                 [ "${STUB_IMPORT_FAIL:-0}" = "1" ] && { echo "ERROR: relation broken" >&2; exit 3; }
@@ -357,7 +364,17 @@ teardown_sandbox
 setup_restore_case
 BOTS="$SANDBOX/bot-target"
 mkdir -p "$BOTS/telegram-bots/remnawave-telegram-shop/volumes"
-printf 'CREATE TABLE orders (id int);\n' | gzip > "$BOTS/telegram-bots/remnawave-telegram-shop/bot-database.sql.gz"
+cat <<'SQL' | gzip > "$BOTS/telegram-bots/remnawave-telegram-shop/bot-database.sql.gz"
+--
+-- PostgreSQL database cluster dump
+--
+DROP ROLE postgres;
+DROP ROLE shop;
+CREATE ROLE postgres;
+ALTER ROLE postgres WITH LOGIN;
+-- PostgreSQL database dump
+CREATE TABLE orders (id int);
+SQL
 echo data > "$SANDBOX/build/vol.txt"
 "$REAL_TAR" -czf "$BOTS/telegram-bots/remnawave-telegram-shop/volumes/shop-data.tar.gz" -C "$SANDBOX/build" vol.txt
 export STUB_CONTAINERS='remnawave-telegram-shop\nremnawave-telegram-shop-db'
@@ -375,9 +392,37 @@ if [ -n "$db_start" ] && [ -n "$db_import" ] && [ "$db_start" -lt "$db_import" ]
 it "the bot itself starts only after the import"
 if [ -n "$bot_start" ] && [ "$db_import" -lt "$bot_start" ]; then pass; else fail "import=$db_import bot=$bot_start"; fi
 it "the dump really reached psql"
-assert_contains "$(cat "$SANDBOX"/stdin-import-*.sql 2>/dev/null)" "CREATE TABLE orders"
+assert_contains "$(cat "$SANDBOX/bot-import.sql" 2>/dev/null)" "CREATE TABLE orders"
 it "bot restore reports success"
 assert_rc "$RC" 0
+it "bot restore preserves legacy cluster dumps with their bootstrap role"
+bot_sql=$(cat "$SANDBOX/bot-import.sql")
+if [[ "$bot_sql" == *"DROP ROLE IF EXISTS shop;"* && "$bot_sql" == *"ALTER ROLE postgres WITH LOGIN;"* \
+    && "$bot_sql" != *"DROP ROLE postgres;"* && "$bot_sql" != *"CREATE ROLE postgres;"* ]]; then pass
+else fail "legacy cluster bootstrap statements were not handled" "$bot_sql"; fi
+
+: > "$DOCKER_LOG"
+OUT=$(printf 'y\n' | STUB_BOT_SQL_FAIL=1 restore_telegram_bots "$BOTS" remnawave 2>&1)
+RC=$?
+it "bot restore reports a SQL error and leaves the bot stopped"
+if [ "$RC" -eq 1 ] && ! grep -Eq '\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+
+: > "$DOCKER_LOG"
+printf 'not a gzip dump\n' > "$BOTS/telegram-bots/remnawave-telegram-shop/bot-database.sql.gz"
+OUT=$(printf 'y\n' | restore_telegram_bots "$BOTS" remnawave 2>&1)
+RC=$?
+it "bot restore reports an unreadable gzip dump and leaves the bot stopped"
+if [ "$RC" -eq 1 ] && ! grep -Eq '\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
+
+: > "$DOCKER_LOG"
+bot_section=$(awk '/^# Восстановление Telegram ботов \(если есть\)/{inside=1} /^RESTORE_SCRIPT_EOF$/{inside=0} inside' "$SCRIPT_UNDER_TEST")
+OUT=$(printf 'y\n' | SCRIPT_DIR="$BOTS" bash -e -c "$bot_section" 2>&1)
+RC=$?
+it "generated restore-volume.sh fails without restarting a bot after a bad dump"
+if [ "$RC" -eq 1 ] && ! grep -Eq '\] start remnawave-telegram-shop$' "$DOCKER_LOG"; then pass
+else fail "rc=$RC" "$OUT"; fi
 teardown_sandbox
 
 it "generated restore-volume.sh wipes the volume in place instead of volume rm + merge"
@@ -489,7 +534,7 @@ assert_eq "$(compose_db_container) $(compose_db_volume)" "remnawave-db remnawave
 teardown_sandbox
 
 it "generated backup script version is bumped so existing installs regenerate it"
-assert_contains "$bk" 'BACKUP_SCRIPT_VERSION="1.7.1"'
+assert_contains "$bk" 'BACKUP_SCRIPT_VERSION="1.7.2"'
 
 # --- install: secrets reused from an existing .env --------------------------------
 

@@ -4,7 +4,7 @@
 # VERSION=6.8.1
 
 SCRIPT_VERSION="6.8.1"
-BACKUP_SCRIPT_VERSION="1.7.1"  # Версия backup скрипта создаваемого Schedule функцией
+BACKUP_SCRIPT_VERSION="1.7.2"  # Версия backup скрипта создаваемого Schedule функцией
 
 # Original invocation, captured before any shifting, so a self-update can
 # re-exec the new script with exactly the command the user typed.
@@ -4247,7 +4247,20 @@ restore_telegram_bots() {
                     bot_failed=true
                 else
                     echo -e "\033[38;5;244m   Importing database dump...\033[0m"
-                    if gunzip -c "$bot_db_dump" | docker exec -i "$bot_db_container" psql -U postgres -q -d postgres >/dev/null 2>&1; then
+                    # pg_dumpall -c tries to drop/recreate the connected role.
+                    # Keep ALTER ROLE, and tolerate absent objects in legacy global DROP statements.
+                    if ( set -o pipefail; gunzip -c "$bot_db_dump" | awk '
+                            /^-- PostgreSQL database cluster dump$/ { globals = 1 }
+                            /^-- PostgreSQL database dump$/ { globals = 0 }
+                            globals && /^(DROP ROLE (IF EXISTS )?|CREATE ROLE )("postgres"|postgres);$/ { next }
+                            globals && !/ IF EXISTS / {
+                                sub(/^DROP ROLE /, "DROP ROLE IF EXISTS ")
+                                sub(/^DROP DATABASE /, "DROP DATABASE IF EXISTS ")
+                                sub(/^DROP TABLESPACE /, "DROP TABLESPACE IF EXISTS ")
+                            }
+                            { print }
+                        ' | docker exec -i "$bot_db_container" \
+                            psql -X -U postgres -q -d postgres --set ON_ERROR_STOP=on >/dev/null 2>&1 ); then
                         echo -e "\033[1;32m   ✓ Bot database restored successfully\033[0m"
                     else
                         echo -e "\033[1;31m   ❌ Failed to restore bot database (bot may not work correctly)\033[0m"
@@ -4261,6 +4274,12 @@ restore_telegram_bots() {
             fi
         elif [ "$has_db_container" = true ]; then
             docker start "$bot_db_container" >/dev/null 2>&1 || true
+        fi
+
+        if [ "$bot_failed" = true ]; then
+            echo -e "\033[1;33m   ⚠️  Bot $bot_name left stopped; backup kept in $bot_dir\033[0m"
+            failed_count=$((failed_count + 1))
+            continue
         fi
 
         # Показываем информацию о переменных окружения
@@ -4566,7 +4585,7 @@ schedule_create_backup_script() {
 #!/bin/bash
 
 # Backup Script Version - used for compatibility checking
-BACKUP_SCRIPT_VERSION="1.7.1"
+BACKUP_SCRIPT_VERSION="1.7.2"
 BACKUP_SCRIPT_DATE="$(date '+%Y-%m-%d')"
 
 # Archives, dumps and temp copies contain the DB and .env secrets: root-only
@@ -5325,6 +5344,7 @@ fi
 
 # Восстановление Telegram ботов (если есть)
 if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
+    bot_database_failed=false
     echo
     echo "==================================="
     echo "Restoring Telegram Bots"
@@ -5415,13 +5435,29 @@ if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
                     fi
                 done
                 echo "  Importing database dump..."
-                if gunzip -c "$bot_db_dump" | docker exec -i "$bot_db_container" psql -U postgres -q -d postgres >/dev/null 2>&1; then
+                # Same legacy pg_dumpall handling as restore_telegram_bots.
+                if ( set -o pipefail; gunzip -c "$bot_db_dump" | awk '
+                        /^-- PostgreSQL database cluster dump$/ { globals = 1 }
+                        /^-- PostgreSQL database dump$/ { globals = 0 }
+                        globals && /^(DROP ROLE (IF EXISTS )?|CREATE ROLE )("postgres"|postgres);$/ { next }
+                        globals && !/ IF EXISTS / {
+                            sub(/^DROP ROLE /, "DROP ROLE IF EXISTS ")
+                            sub(/^DROP DATABASE /, "DROP DATABASE IF EXISTS ")
+                            sub(/^DROP TABLESPACE /, "DROP TABLESPACE IF EXISTS ")
+                        }
+                        { print }
+                    ' | docker exec -i "$bot_db_container" \
+                        psql -X -U postgres -q -d postgres --set ON_ERROR_STOP=on >/dev/null 2>&1 ); then
                     echo "  ✅ Bot database restored"
                 else
                     echo "  ❌ Failed to restore bot database (dump: $bot_db_dump)"
+                    bot_database_failed=true
+                    continue
                 fi
             else
                 echo "  ⚠️  DB container $bot_db_container not found, dump kept at: $bot_db_dump"
+                bot_database_failed=true
+                continue
             fi
         elif [ "$has_db_container" = "true" ]; then
             docker start "$bot_db_container" >/dev/null 2>&1 || true
@@ -5444,6 +5480,7 @@ if [ -d "$SCRIPT_DIR/telegram-bots" ]; then
 
     echo
     echo "Telegram bots processed"
+    [ "$bot_database_failed" = false ] || exit 1
 fi
 
 echo
