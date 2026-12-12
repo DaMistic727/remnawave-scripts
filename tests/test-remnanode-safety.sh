@@ -142,7 +142,7 @@ curl() {
     tag=$(printf '%s' "$url" | awk -F/ '{print $(NF-1)}')
     file=${url##*/}
     if [[ "$file" == *.dgst && "${STUB_DIGEST_TIMEOUT:-0}" == 1 ]]; then
-        [ "$write_code" = false ] || printf 000
+        [ "$write_code" = false ] || printf '%s' "${STUB_DIGEST_HTTP:-000}"
         return 28
     fi
     if [ ! -f "$RELEASES/$tag/$file" ]; then
@@ -264,6 +264,11 @@ assert_contains "$out" 'integrity not verified'
 install_old
 out=$(STUB_DIGEST_TIMEOUT=1 install_xray_release v26.8.8 2>&1); rc=$?
 it "a checksum download timeout returns failure and preserves the current Xray"
+if [ "$rc" -eq 1 ] && [[ "$("$XRAY_FILE")" == *"1.0.0"* ]]; then pass
+else fail "rc=$rc" "$out"; fi
+
+out=$(STUB_DIGEST_TIMEOUT=1 STUB_DIGEST_HTTP=404 install_xray_release v26.8.8 2>&1); rc=$?
+it "a transport failure carrying last HTTP status 404 cannot authorize an unchecked update"
 if [ "$rc" -eq 1 ] && [[ "$("$XRAY_FILE")" == *"1.0.0"* ]]; then pass
 else fail "rc=$rc" "$out"; fi
 
