@@ -729,7 +729,7 @@ stage_and_swap_xray() {
     local zip_name="Xray-linux-${ARCH}.zip"
     local url="https://github.com/XTLS/Xray-core/releases/download/${version}/${zip_name}"
     local zip="$work/$zip_name" extract="$work/extract"
-    local expected="" actual new_version had_previous=false
+    local expected="" actual digest_status new_version had_previous=false
 
     colorized_echo blue "📥 Downloading Xray-core ${version}..."
     if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 600 -o "$zip" "$url"; then
@@ -737,7 +737,8 @@ stage_and_swap_xray() {
         return 1
     fi
 
-    if curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 -o "$zip.dgst" "$url.dgst" 2>/dev/null; then
+    if digest_status=$(curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 \
+            -o "$zip.dgst" -w '%{http_code}' "$url.dgst" 2>/dev/null); then
         expected=$(sed -n 's/^SHA2-256=[[:space:]]*\([0-9A-Fa-f]\{64\}\).*/\1/p' "$zip.dgst" | head -n1 | tr 'A-F' 'a-f')
         # The .dgst exists but has no usable SHA2-256 line: fail closed rather
         # than silently skipping verification. (A missing .dgst — 404 — only warns.)
@@ -745,6 +746,9 @@ stage_and_swap_xray() {
             colorized_echo red "❌ $zip_name.dgst was downloaded but contains no SHA2-256 checksum; not installing."
             return 1
         fi
+    elif [ "$digest_status" != "404" ]; then
+        colorized_echo red "❌ Could not download $zip_name.dgst (HTTP ${digest_status:-unknown}); the current Xray is kept."
+        return 1
     fi
     if [ -n "$expected" ]; then
         actual=$(file_sha256 "$zip" | tr 'A-F' 'a-f')
