@@ -80,6 +80,7 @@ first, then jsDelivr mirrors. To install or refresh just the CLI on a server, us
 - **Subscription-page** — alongside the panel or standalone on a separate server; API token created automatically with least-privilege scopes
 - **Safe `update`** — DB + config snapshot before every update, plus automatic migrations (including v2 → v3)
 - **Telegram** — notifications and backup delivery, thread, proxy and custom Bot API address support (self-hosted server or relay)
+- **Backup credentials** — PostgreSQL credentials and the Telegram proxy use literal single-line `.env` values, including quoted values and inline comments.
 
 ```bash
 remnawave              # interactive menu

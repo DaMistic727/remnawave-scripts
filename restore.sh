@@ -23,6 +23,52 @@ prompt_input() {
     printf -v "$var_name" '%s' "${input:-$default}"
 }
 
+# Read a literal .env assignment without evaluating the file as shell code.
+env_file_value() {
+    local file="$1" key="$2" value="" line result="" rest found=false slash='\'
+    local assignment='^[[:blank:]]*(export[[:blank:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:blank:]]*=[[:blank:]]*(.*)$'
+    local single="^'(([^'\\\\]|\\\\.)*)'[[:blank:]]*(#.*)?$"
+    local double='^"(([^"\\]|\\.)*)"[[:blank:]]*(#.*)?$'
+    local escape='^([^\\]*)\\(.)(.*)$'
+
+    if [ -f "$file" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%$'\r'}
+            if [[ "$line" =~ $assignment ]] && [ "${BASH_REMATCH[2]}" = "$key" ]; then
+                value=${BASH_REMATCH[3]}
+                found=true
+            fi
+        done < "$file"
+    fi
+
+    if [ "$found" = false ]; then
+        printf '%s' "${3-}"
+        return 0
+    fi
+    if [[ "$value" =~ $single ]]; then
+        value=${BASH_REMATCH[1]}
+        value=${value//\\\'/\'}
+    elif [[ "$value" =~ $double ]]; then
+        rest=${BASH_REMATCH[1]}
+        while [[ "$rest" =~ $escape ]]; do
+            result+=${BASH_REMATCH[1]}
+            case "${BASH_REMATCH[2]}" in
+                n) result+=$'\n' ;;
+                r) result+=$'\r' ;;
+                t) result+=$'\t' ;;
+                '"'|'\') result+=${BASH_REMATCH[2]} ;;
+                *) result+="$slash${BASH_REMATCH[2]}" ;;
+            esac
+            rest=${BASH_REMATCH[3]}
+        done
+        value=$result$rest
+    elif [[ "$value" != \"* && "$value" != \'* ]]; then
+        value=${value%%[[:blank:]]#*}
+        value=${value%"${value##*[![:blank:]]}"}
+    fi
+    printf '%s' "$value"
+}
+
 echo -e "${YELLOW}📍 Specify the directory where to restore the backup:${NC}"
 echo -e "${BLUE}  1) /root/remnawave${NC}"
 echo -e "${BLUE}  2) /opt/remnawave${NC}"
@@ -147,14 +193,9 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
 
     if [ -f "$RESTORE_PATH/.env" ]; then
         echo -e "${GREEN}✔ Found .env file, loading database credentials...${NC}"
-        while IFS='=' read -r key value; do
-            if [[ -z "$key" || "$key" =~ ^[[:space:]]*# ]]; then
-                continue
-            fi
-            key=$(echo "$key" | tr -d '[:space:]')
-            value=$(echo "$value" | tr -d '[:space:]')
-            export "$key=$value"
-        done < "$RESTORE_PATH/.env"
+        POSTGRES_USER=$(env_file_value "$RESTORE_PATH/.env" POSTGRES_USER "${POSTGRES_USER:-}")
+        POSTGRES_PASSWORD=$(env_file_value "$RESTORE_PATH/.env" POSTGRES_PASSWORD "${POSTGRES_PASSWORD:-}")
+        POSTGRES_DB=$(env_file_value "$RESTORE_PATH/.env" POSTGRES_DB "${POSTGRES_DB:-}")
     else
         echo -e "${YELLOW}⚠ No .env file found in $RESTORE_PATH${NC}"
     fi
@@ -213,7 +254,7 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
         # Safety dump of the current data before anything is dropped
         SAFETY_DUMP="${RESTORE_PATH%/}_pre_restore_$(date +%Y%m%d_%H%M%S).sql"
         echo -e "${BLUE}Saving current database to $SAFETY_DUMP...${NC}"
-        if ! ( umask 077; docker exec remnawave-db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$SAFETY_DUMP" ) || [ ! -s "$SAFETY_DUMP" ]; then
+        if ! ( umask 077; docker exec -e PGPASSWORD remnawave-db pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "$SAFETY_DUMP" ) || [ ! -s "$SAFETY_DUMP" ]; then
             rm -f "$SAFETY_DUMP"
             echo -e "${RED}✖ Error: Could not dump the current database, nothing was changed${NC}"
             exit 1
@@ -222,7 +263,7 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
 
         echo -e "${BLUE}Dropping existing schema in database '$POSTGRES_DB'...${NC}"
         DB_CONSISTENT=false
-        docker exec remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+        docker exec -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
         if [ $? -ne 0 ]; then
             echo -e "${RED}✖ Error: Failed to drop schema${NC}"
             DB_CONSISTENT=true  # a single -c is one transaction: nothing was dropped
@@ -231,13 +272,13 @@ if [ -f "$RESTORE_PATH/docker-compose.yml" ]; then
         fi
 
         echo -e "${BLUE}Restoring database dump...${NC}"
-        docker exec -i remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --set ON_ERROR_STOP=on < "$RESTORE_PATH/db_backup.sql"
+        docker exec -i -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --set ON_ERROR_STOP=on < "$RESTORE_PATH/db_backup.sql"
         if [ $? -ne 0 ]; then
             echo -e "${RED}✖ Error: Failed to restore database${NC}"
             docker compose logs remnawave-db
             echo -e "${BLUE}Putting the previous database back from $SAFETY_DUMP...${NC}"
-            if docker exec remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null \
-                && docker exec -i remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SAFETY_DUMP" >/dev/null; then
+            if docker exec -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;" >/dev/null \
+                && docker exec -i -e PGPASSWORD remnawave-db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$SAFETY_DUMP" >/dev/null; then
                 echo -e "${YELLOW}⚠ Previous database restored${NC}"
                 DB_CONSISTENT=true
             else
